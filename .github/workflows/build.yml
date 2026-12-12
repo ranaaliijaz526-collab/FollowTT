@@ -85,8 +85,8 @@ jobs:
                   applicationId = "com.followtt.app"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 1
-                  versionName = "1.0"
+                  versionCode = 2
+                  versionName = "1.1"
               }
 
               buildTypes {
@@ -177,19 +177,12 @@ jobs:
 
           public class MainActivity extends AppCompatActivity {
 
-              private static final String[] TIKTOK_PACKAGES = {
-                      "com.zhiliaoapp.musically",
-                      "com.ss.android.ugc.trill",
-                      "com.zhiliaoapp.musically.go",
-                      "com.tiktok.lite"
-              };
-
               private static final int COLOR_STROKE = 0xFFE6E6EE;
               private static final int COLOR_STROKE_ACTIVE = 0xFF5B4BFF;
 
               private SharedPreferences prefs;
 
-              private int delayMs = 350;
+              private int delayMs = 150;
               private int limit = 5000;
               private String mode = "follow";
 
@@ -224,11 +217,11 @@ jobs:
                   limitLabel = findViewById(R.id.limitLabel);
                   statusPill = findViewById(R.id.statusPill);
 
-                  delayMs = prefs.getInt("delay", 350);
+                  delayMs = prefs.getInt("delay", 150);
                   limit = prefs.getInt("limit", 5000);
                   mode = prefs.getString("mode", "follow");
 
-                  slider.setValue(clamp(delayMs, 100, 1500));
+                  slider.setValue(clamp(delayMs, 50, 1000));
                   updateSpeedLabel();
                   updateLimitLabel();
                   applyMode(mode);
@@ -241,9 +234,9 @@ jobs:
 
                   toggle.addOnButtonCheckedListener((group, checkedId, isChecked) -> {
                       if (!isChecked) return;
-                      if (checkedId == R.id.btnSlow) setDelay(800);
-                      else if (checkedId == R.id.btnNormal) setDelay(350);
-                      else if (checkedId == R.id.btnFast) setDelay(150);
+                      if (checkedId == R.id.btnSlow) setDelay(600);
+                      else if (checkedId == R.id.btnNormal) setDelay(200);
+                      else if (checkedId == R.id.btnFast) setDelay(80);
                   });
 
                   cardFollow.setOnClickListener(v -> applyMode("follow"));
@@ -325,20 +318,7 @@ jobs:
                           .apply();
 
                   FollowService.INSTANCE.start(mode, delayMs, limit);
-                  launchTikTok();
-                  finish();
-              }
-
-              private void launchTikTok() {
-                  for (String pkg : TIKTOK_PACKAGES) {
-                      Intent intent = getPackageManager().getLaunchIntentForPackage(pkg);
-                      if (intent != null) {
-                          intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                          startActivity(intent);
-                          return;
-                      }
-                  }
-                  Toast.makeText(this, "TikTok not found - open it yourself", Toast.LENGTH_LONG).show();
+                  moveTaskToBack(true);
               }
 
               private boolean isAccessibilityOn() {
@@ -420,7 +400,7 @@ jobs:
               private boolean pendingConfirm = false;
 
               private String mode = "follow";
-              private int delayMs = 350;
+              private int delayMs = 150;
               private int limit = 5000;
               private int count = 0;
               private int emptyScrolls = 0;
@@ -463,7 +443,7 @@ jobs:
 
               public void start(String mode, int delayMs, int limit) {
                   this.mode = mode;
-                  this.delayMs = Math.max(80, delayMs);
+                  this.delayMs = Math.max(50, delayMs);
                   this.limit = Math.max(1, limit);
                   this.count = 0;
                   this.emptyScrolls = 0;
@@ -475,8 +455,8 @@ jobs:
                   handler.removeCallbacksAndMessages(null);
                   showOverlay();
                   updateCounter();
-                  setStatus("Waiting for TikTok");
-                  handler.postDelayed(loop, 700);
+                  setStatus("Waiting for list");
+                  handler.postDelayed(loop, 500);
               }
 
               public void togglePause() {
@@ -522,26 +502,29 @@ jobs:
 
                   AccessibilityNodeInfo root = getRootInActiveWindow();
                   if (root == null) {
-                      post(150);
+                      post(120);
                       return;
                   }
 
                   CharSequence pkgCs = root.getPackageName();
                   String pkg = pkgCs == null ? "" : pkgCs.toString();
                   if (!isTikTok(pkg)) {
-                      setStatus("Waiting for TikTok");
-                      post(400);
+                      setStatus("Waiting for list");
+                      post(350);
                       return;
                   }
 
+                  AccessibilityNodeInfo listNode = findVerticalScrollable(root);
+                  Rect listBounds = listNode == null ? null : boundsOf(listNode);
+
                   if (pendingConfirm) {
-                      AccessibilityNodeInfo confirm = findConfirm(root);
+                      AccessibilityNodeInfo confirm = findConfirm(root, listBounds);
                       if (confirm != null) {
                           confirm.performAction(AccessibilityNodeInfo.ACTION_CLICK);
                           pendingConfirm = false;
                           count++;
                           updateCounter();
-                          post(Math.max(delayMs, 320));
+                          post(Math.max(delayMs, 260));
                       } else {
                           pendingConfirm = false;
                           post(delayMs);
@@ -550,12 +533,12 @@ jobs:
                   }
 
                   Set<String> targets = "follow".equals(mode) ? FOLLOW_TEXTS : UNFOLLOW_TEXTS;
-                  AccessibilityNodeInfo target = findAction(root, targets);
+                  AccessibilityNodeInfo target = findAction(root, targets, listBounds);
 
                   if (target != null) {
                       long now = SystemClock.uptimeMillis();
-                      if (now - lastClickAt < 110) {
-                          post(70);
+                      if (now - lastClickAt < 70) {
+                          post(50);
                           return;
                       }
                       target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
@@ -564,11 +547,11 @@ jobs:
 
                       if ("unfollow".equals(mode)) {
                           pendingConfirm = true;
-                          post(Math.max(delayMs, 340));
+                          post(Math.max(delayMs, 280));
                       } else {
                           count++;
                           updateCounter();
-                          post(Math.max(delayMs, 240));
+                          post(Math.max(delayMs, 130));
                       }
                       return;
                   }
@@ -581,14 +564,20 @@ jobs:
                   }
                   lastSignature = signature;
 
-                  if (emptyScrolls >= 3) {
+                  if (emptyScrolls >= 6) {
                       finish("Done - end of list (" + count + ")");
                       return;
                   }
 
-                  setStatus("Scrolling");
-                  scrollForward(root);
-                  post(delayMs + 160);
+                  if (emptyScrolls == 0) {
+                      setStatus("Scrolling");
+                      scrollForward(listNode);
+                      post(delayMs + 200);
+                  } else {
+                      setStatus("Loading");
+                      scrollForward(listNode);
+                      post(850);
+                  }
               }
 
               private boolean isTikTok(String pkg) {
@@ -596,19 +585,20 @@ jobs:
                           || pkg.contains("tiktok") || pkg.contains("zhiliaoapp");
               }
 
-              private AccessibilityNodeInfo findAction(AccessibilityNodeInfo root, Set<String> texts) {
-                  List<Hit> hits = collectHits(root, texts, true);
+              private AccessibilityNodeInfo findAction(AccessibilityNodeInfo root, Set<String> texts, Rect listBounds) {
+                  List<Hit> hits = collectHits(root, texts, listBounds, true);
                   if (hits.isEmpty()) return null;
                   return hits.get(0).node;
               }
 
-              private AccessibilityNodeInfo findConfirm(AccessibilityNodeInfo root) {
-                  List<Hit> hits = collectHits(root, CONFIRM_TEXTS, false);
+              private AccessibilityNodeInfo findConfirm(AccessibilityNodeInfo root, Rect listBounds) {
+                  List<Hit> hits = collectHits(root, CONFIRM_TEXTS, null, false);
                   if (hits.isEmpty()) return null;
                   return hits.get(hits.size() - 1).node;
               }
 
-              private List<Hit> collectHits(AccessibilityNodeInfo root, Set<String> texts, boolean rightSideOnly) {
+              private List<Hit> collectHits(AccessibilityNodeInfo root, Set<String> texts,
+                                            Rect listBounds, boolean rightSideOnly) {
                   List<Hit> hits = new ArrayList<>();
                   if (root == null) return hits;
 
@@ -632,11 +622,22 @@ jobs:
                       if (rect.width() > screenWidth * 0.65f) continue;
                       if (rightSideOnly && rect.centerX() < screenWidth * 0.42f) continue;
 
+                      if (listBounds != null
+                              && !listBounds.contains(rect.centerX(), rect.centerY())) {
+                          continue;
+                      }
+
                       AccessibilityNodeInfo clickable = clickableAncestor(node, 4);
                       if (clickable == null) continue;
                       hits.add(new Hit(clickable, rect));
                   }
                   return hits;
+              }
+
+              private Rect boundsOf(AccessibilityNodeInfo node) {
+                  Rect rect = new Rect();
+                  node.getBoundsInScreen(rect);
+                  return rect;
               }
 
               private AccessibilityNodeInfo clickableAncestor(AccessibilityNodeInfo node, int maxDepth) {
@@ -672,32 +673,40 @@ jobs:
                   return sb.toString();
               }
 
-              private boolean scrollForward(AccessibilityNodeInfo root) {
-                  AccessibilityNodeInfo scrollable = findScrollable(root);
-                  if (scrollable != null
-                          && scrollable.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
-                      return true;
-                  }
-                  return swipeUp();
-              }
-
-              private AccessibilityNodeInfo findScrollable(AccessibilityNodeInfo node) {
-                  if (node == null) return null;
-                  AccessibilityNodeInfo best = null;
-                  Rect bestRect = new Rect();
-
+              private AccessibilityNodeInfo findVerticalScrollable(AccessibilityNodeInfo root) {
+                  if (root == null) return null;
                   ArrayList<AccessibilityNodeInfo> all = new ArrayList<>();
-                  collect(node, all);
+                  collect(root, all);
+
+                  AccessibilityNodeInfo best = null;
+                  long bestArea = 0;
                   for (AccessibilityNodeInfo n : all) {
                       if (!n.isScrollable()) continue;
+
+                      CharSequence cls = n.getClassName();
+                      String className = cls == null ? "" : cls.toString();
+                      if (className.contains("Horizontal")) continue;
+
                       Rect r = new Rect();
                       n.getBoundsInScreen(r);
-                      if (r.width() * r.height() > bestRect.width() * bestRect.height()) {
-                          bestRect = r;
+                      if (r.width() <= 0 || r.height() <= 0) continue;
+                      if (r.height() <= r.width()) continue;
+
+                      long area = (long) r.width() * r.height();
+                      if (area > bestArea) {
+                          bestArea = area;
                           best = n;
                       }
                   }
                   return best;
+              }
+
+              private void scrollForward(AccessibilityNodeInfo listNode) {
+                  if (listNode != null
+                          && listNode.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
+                      return;
+                  }
+                  swipeUp();
               }
 
               private boolean swipeUp() {
@@ -706,11 +715,11 @@ jobs:
                   int h = dm.heightPixels;
 
                   Path path = new Path();
-                  path.moveTo(w * 0.5f, h * 0.78f);
-                  path.lineTo(w * 0.5f, h * 0.30f);
+                  path.moveTo(w * 0.5f, h * 0.80f);
+                  path.lineTo(w * 0.5f, h * 0.42f);
 
                   GestureDescription.StrokeDescription stroke =
-                          new GestureDescription.StrokeDescription(path, 0, 210);
+                          new GestureDescription.StrokeDescription(path, 0, 140);
                   GestureDescription gesture = new GestureDescription.Builder()
                           .addStroke(stroke)
                           .build();
@@ -878,11 +887,11 @@ jobs:
               <string name="unfollow_body">Clean up following</string>
 
               <string name="speed_title">Speed</string>
-              <string name="speed_default">171 / min</string>
+              <string name="speed_default">400 / min</string>
               <string name="speed_slow">Slow</string>
               <string name="speed_normal">Normal</string>
               <string name="speed_fast">Fast</string>
-              <string name="speed_hint">Slower is safer for your account.</string>
+              <string name="speed_hint">FollowTT stays open behind you. Open TikTok and the list first.</string>
 
               <string name="stop_after_title">Stop after</string>
               <string name="limit_default">5000</string>
@@ -891,7 +900,7 @@ jobs:
               <string name="actions_label">actions</string>
 
               <string name="start_follow">Start following</string>
-              <string name="footer">FollowTT opens TikTok and shows a small control rail.</string>
+              <string name="footer">Open TikTok, go to the followers list, then press start.</string>
           </resources>
           EOF_STRINGS
 
@@ -1247,9 +1256,9 @@ jobs:
                               android:layout_height="wrap_content"
                               android:layout_marginTop="6dp"
                               android:stepSize="10"
-                              android:value="350"
-                              android:valueFrom="100"
-                              android:valueTo="1500"
+                              android:value="150"
+                              android:valueFrom="50"
+                              android:valueTo="1000"
                               app:labelBehavior="gone"
                               app:thumbColor="@color/brand"
                               app:trackColorActive="@color/brand"
@@ -1259,7 +1268,6 @@ jobs:
                               android:id="@+id/toggleSpeed"
                               android:layout_width="match_parent"
                               android:layout_height="wrap_content"
-                              app:checkedButton="@id/btnNormal"
                               app:selectionRequired="true"
                               app:singleSelection="true">
 
