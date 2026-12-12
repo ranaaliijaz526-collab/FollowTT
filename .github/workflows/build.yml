@@ -1246,11 +1246,11 @@ jobs:
                               android:layout_width="match_parent"
                               android:layout_height="wrap_content"
                               android:layout_marginTop="6dp"
+                              android:stepSize="10"
                               android:value="350"
                               android:valueFrom="100"
                               android:valueTo="1500"
                               app:labelBehavior="gone"
-                              app:stepSize="10"
                               app:thumbColor="@color/brand"
                               app:trackColorActive="@color/brand"
                               app:trackColorInactive="@color/stroke" />
