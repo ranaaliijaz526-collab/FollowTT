@@ -85,8 +85,8 @@ jobs:
                   applicationId = "com.followtt.app"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 2
-                  versionName = "1.1"
+                  versionCode = 3
+                  versionName = "1.2"
               }
 
               buildTypes {
@@ -514,11 +514,11 @@ jobs:
                       return;
                   }
 
-                  AccessibilityNodeInfo listNode = findVerticalScrollable(root);
-                  Rect listBounds = listNode == null ? null : boundsOf(listNode);
+                  Rect listBounds = listBounds(root);
+                  Rect carousel = carouselBounds(root);
 
                   if (pendingConfirm) {
-                      AccessibilityNodeInfo confirm = findConfirm(root, listBounds);
+                      AccessibilityNodeInfo confirm = findConfirm(root, carousel);
                       if (confirm != null) {
                           confirm.performAction(AccessibilityNodeInfo.ACTION_CLICK);
                           pendingConfirm = false;
@@ -533,7 +533,7 @@ jobs:
                   }
 
                   Set<String> targets = "follow".equals(mode) ? FOLLOW_TEXTS : UNFOLLOW_TEXTS;
-                  AccessibilityNodeInfo target = findAction(root, targets, listBounds);
+                  AccessibilityNodeInfo target = findAction(root, targets, listBounds, carousel);
 
                   if (target != null) {
                       long now = SystemClock.uptimeMillis();
@@ -571,12 +571,12 @@ jobs:
 
                   if (emptyScrolls == 0) {
                       setStatus("Scrolling");
-                      scrollForward(listNode);
-                      post(delayMs + 200);
+                      swipeUp();
+                      post(delayMs + 260);
                   } else {
                       setStatus("Loading");
-                      scrollForward(listNode);
-                      post(850);
+                      swipeUp();
+                      post(900);
                   }
               }
 
@@ -585,20 +585,21 @@ jobs:
                           || pkg.contains("tiktok") || pkg.contains("zhiliaoapp");
               }
 
-              private AccessibilityNodeInfo findAction(AccessibilityNodeInfo root, Set<String> texts, Rect listBounds) {
-                  List<Hit> hits = collectHits(root, texts, listBounds, true);
+              private AccessibilityNodeInfo findAction(AccessibilityNodeInfo root, Set<String> texts,
+                                                       Rect listBounds, Rect carousel) {
+                  List<Hit> hits = collectHits(root, texts, listBounds, carousel, true);
                   if (hits.isEmpty()) return null;
                   return hits.get(0).node;
               }
 
-              private AccessibilityNodeInfo findConfirm(AccessibilityNodeInfo root, Rect listBounds) {
-                  List<Hit> hits = collectHits(root, CONFIRM_TEXTS, null, false);
+              private AccessibilityNodeInfo findConfirm(AccessibilityNodeInfo root, Rect carousel) {
+                  List<Hit> hits = collectHits(root, CONFIRM_TEXTS, null, carousel, false);
                   if (hits.isEmpty()) return null;
                   return hits.get(hits.size() - 1).node;
               }
 
               private List<Hit> collectHits(AccessibilityNodeInfo root, Set<String> texts,
-                                            Rect listBounds, boolean rightSideOnly) {
+                                            Rect listBounds, Rect carousel, boolean rightSideOnly) {
                   List<Hit> hits = new ArrayList<>();
                   if (root == null) return hits;
 
@@ -622,6 +623,9 @@ jobs:
                       if (rect.width() > screenWidth * 0.65f) continue;
                       if (rightSideOnly && rect.centerX() < screenWidth * 0.42f) continue;
 
+                      if (carousel != null && carousel.contains(rect.centerX(), rect.centerY())) {
+                          continue;
+                      }
                       if (listBounds != null
                               && !listBounds.contains(rect.centerX(), rect.centerY())) {
                           continue;
@@ -638,6 +642,54 @@ jobs:
                   Rect rect = new Rect();
                   node.getBoundsInScreen(rect);
                   return rect;
+              }
+
+              private Rect listBounds(AccessibilityNodeInfo root) {
+                  AccessibilityNodeInfo node = largestScrollable(root, true);
+                  return node == null ? null : boundsOf(node);
+              }
+
+              private Rect carouselBounds(AccessibilityNodeInfo root) {
+                  AccessibilityNodeInfo node = largestScrollable(root, false);
+                  if (node == null) return null;
+                  Rect rect = boundsOf(node);
+                  DisplayMetrics dm = getResources().getDisplayMetrics();
+                  if (rect.height() > dm.heightPixels * 0.5f) return null;
+                  return rect;
+              }
+
+              private AccessibilityNodeInfo largestScrollable(AccessibilityNodeInfo root, boolean vertical) {
+                  if (root == null) return null;
+                  ArrayList<AccessibilityNodeInfo> all = new ArrayList<>();
+                  collect(root, all);
+
+                  AccessibilityNodeInfo best = null;
+                  long bestArea = 0;
+                  for (AccessibilityNodeInfo n : all) {
+                      if (!n.isScrollable()) continue;
+
+                      CharSequence cls = n.getClassName();
+                      String className = cls == null ? "" : cls.toString();
+
+                      Rect r = new Rect();
+                      n.getBoundsInScreen(r);
+                      if (r.width() <= 0 || r.height() <= 0) continue;
+
+                      if (vertical) {
+                          if (className.contains("Horizontal")) continue;
+                          if (className.contains("ViewPager")) continue;
+                          if (r.height() <= r.width()) continue;
+                      } else {
+                          if (r.width() <= r.height()) continue;
+                      }
+
+                      long area = (long) r.width() * r.height();
+                      if (area > bestArea) {
+                          bestArea = area;
+                          best = n;
+                      }
+                  }
+                  return best;
               }
 
               private AccessibilityNodeInfo clickableAncestor(AccessibilityNodeInfo node, int maxDepth) {
@@ -673,53 +725,17 @@ jobs:
                   return sb.toString();
               }
 
-              private AccessibilityNodeInfo findVerticalScrollable(AccessibilityNodeInfo root) {
-                  if (root == null) return null;
-                  ArrayList<AccessibilityNodeInfo> all = new ArrayList<>();
-                  collect(root, all);
-
-                  AccessibilityNodeInfo best = null;
-                  long bestArea = 0;
-                  for (AccessibilityNodeInfo n : all) {
-                      if (!n.isScrollable()) continue;
-
-                      CharSequence cls = n.getClassName();
-                      String className = cls == null ? "" : cls.toString();
-                      if (className.contains("Horizontal")) continue;
-
-                      Rect r = new Rect();
-                      n.getBoundsInScreen(r);
-                      if (r.width() <= 0 || r.height() <= 0) continue;
-                      if (r.height() <= r.width()) continue;
-
-                      long area = (long) r.width() * r.height();
-                      if (area > bestArea) {
-                          bestArea = area;
-                          best = n;
-                      }
-                  }
-                  return best;
-              }
-
-              private void scrollForward(AccessibilityNodeInfo listNode) {
-                  if (listNode != null
-                          && listNode.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
-                      return;
-                  }
-                  swipeUp();
-              }
-
               private boolean swipeUp() {
                   DisplayMetrics dm = getResources().getDisplayMetrics();
                   int w = dm.widthPixels;
                   int h = dm.heightPixels;
 
                   Path path = new Path();
-                  path.moveTo(w * 0.5f, h * 0.80f);
-                  path.lineTo(w * 0.5f, h * 0.42f);
+                  path.moveTo(w * 0.5f, h * 0.85f);
+                  path.lineTo(w * 0.5f, h * 0.25f);
 
                   GestureDescription.StrokeDescription stroke =
-                          new GestureDescription.StrokeDescription(path, 0, 140);
+                          new GestureDescription.StrokeDescription(path, 0, 300);
                   GestureDescription gesture = new GestureDescription.Builder()
                           .addStroke(stroke)
                           .build();
@@ -1123,307 +1139,4 @@ jobs:
                           app:cardCornerRadius="20dp"
                           app:cardElevation="0dp"
                           app:strokeColor="@color/stroke"
-                          app:strokeWidth="1dp">
-
-                          <LinearLayout
-                              android:layout_width="match_parent"
-                              android:layout_height="wrap_content"
-                              android:orientation="vertical"
-                              android:padding="16dp">
-
-                              <TextView
-                                  android:layout_width="44dp"
-                                  android:layout_height="44dp"
-                                  android:background="@drawable/icon_chip"
-                                  android:gravity="center"
-                                  android:text="@string/icon_follow"
-                                  android:textColor="@color/brand"
-                                  android:textSize="19sp"
-                                  android:textStyle="bold" />
-
-                              <TextView
-                                  android:layout_width="match_parent"
-                                  android:layout_height="wrap_content"
-                                  android:layout_marginTop="12dp"
-                                  android:text="@string/follow_title"
-                                  android:textColor="@color/ink"
-                                  android:textSize="17sp"
-                                  android:textStyle="bold" />
-
-                              <TextView
-                                  android:layout_width="match_parent"
-                                  android:layout_height="wrap_content"
-                                  android:layout_marginTop="2dp"
-                                  android:text="@string/follow_body"
-                                  android:textColor="@color/muted"
-                                  android:textSize="12sp" />
-                          </LinearLayout>
-                      </com.google.android.material.card.MaterialCardView>
-
-                      <com.google.android.material.card.MaterialCardView
-                          android:id="@+id/cardUnfollow"
-                          android:layout_width="0dp"
-                          android:layout_height="wrap_content"
-                          android:layout_marginStart="12dp"
-                          android:layout_weight="1"
-                          android:clickable="true"
-                          android:focusable="true"
-                          app:cardBackgroundColor="@color/card"
-                          app:cardCornerRadius="20dp"
-                          app:cardElevation="0dp"
-                          app:strokeColor="@color/stroke"
-                          app:strokeWidth="1dp">
-
-                          <LinearLayout
-                              android:layout_width="match_parent"
-                              android:layout_height="wrap_content"
-                              android:orientation="vertical"
-                              android:padding="16dp">
-
-                              <TextView
-                                  android:layout_width="44dp"
-                                  android:layout_height="44dp"
-                                  android:background="@drawable/icon_chip"
-                                  android:gravity="center"
-                                  android:text="@string/icon_unfollow"
-                                  android:textColor="@color/brand"
-                                  android:textSize="19sp"
-                                  android:textStyle="bold" />
-
-                              <TextView
-                                  android:layout_width="match_parent"
-                                  android:layout_height="wrap_content"
-                                  android:layout_marginTop="12dp"
-                                  android:text="@string/unfollow_title"
-                                  android:textColor="@color/ink"
-                                  android:textSize="17sp"
-                                  android:textStyle="bold" />
-
-                              <TextView
-                                  android:layout_width="match_parent"
-                                  android:layout_height="wrap_content"
-                                  android:layout_marginTop="2dp"
-                                  android:text="@string/unfollow_body"
-                                  android:textColor="@color/muted"
-                                  android:textSize="12sp" />
-                          </LinearLayout>
-                      </com.google.android.material.card.MaterialCardView>
-                  </LinearLayout>
-
-                  <com.google.android.material.card.MaterialCardView
-                      android:layout_width="match_parent"
-                      android:layout_height="wrap_content"
-                      android:layout_marginTop="14dp"
-                      app:cardBackgroundColor="@color/card"
-                      app:cardCornerRadius="20dp"
-                      app:cardElevation="0dp"
-                      app:strokeColor="@color/stroke"
-                      app:strokeWidth="1dp">
-
-                      <LinearLayout
-                          android:layout_width="match_parent"
-                          android:layout_height="wrap_content"
-                          android:orientation="vertical"
-                          android:padding="18dp">
-
-                          <LinearLayout
-                              android:layout_width="match_parent"
-                              android:layout_height="wrap_content"
-                              android:orientation="horizontal">
-
-                              <TextView
-                                  android:layout_width="0dp"
-                                  android:layout_height="wrap_content"
-                                  android:layout_weight="1"
-                                  android:text="@string/speed_title"
-                                  android:textColor="@color/ink"
-                                  android:textSize="18sp"
-                                  android:textStyle="bold" />
-
-                              <TextView
-                                  android:id="@+id/speedLabel"
-                                  android:layout_width="wrap_content"
-                                  android:layout_height="wrap_content"
-                                  android:text="@string/speed_default"
-                                  android:textColor="@color/ink"
-                                  android:textSize="16sp"
-                                  android:textStyle="bold" />
-                          </LinearLayout>
-
-                          <com.google.android.material.slider.Slider
-                              android:id="@+id/sliderSpeed"
-                              android:layout_width="match_parent"
-                              android:layout_height="wrap_content"
-                              android:layout_marginTop="6dp"
-                              android:stepSize="10"
-                              android:value="150"
-                              android:valueFrom="50"
-                              android:valueTo="1000"
-                              app:labelBehavior="gone"
-                              app:thumbColor="@color/brand"
-                              app:trackColorActive="@color/brand"
-                              app:trackColorInactive="@color/stroke" />
-
-                          <com.google.android.material.button.MaterialButtonToggleGroup
-                              android:id="@+id/toggleSpeed"
-                              android:layout_width="match_parent"
-                              android:layout_height="wrap_content"
-                              app:selectionRequired="true"
-                              app:singleSelection="true">
-
-                              <com.google.android.material.button.MaterialButton
-                                  android:id="@+id/btnSlow"
-                                  style="@style/Widget.Material3.Button.OutlinedButton"
-                                  android:layout_width="0dp"
-                                  android:layout_height="46dp"
-                                  android:layout_weight="1"
-                                  android:text="@string/speed_slow"
-                                  android:textAllCaps="false" />
-
-                              <com.google.android.material.button.MaterialButton
-                                  android:id="@+id/btnNormal"
-                                  style="@style/Widget.Material3.Button.OutlinedButton"
-                                  android:layout_width="0dp"
-                                  android:layout_height="46dp"
-                                  android:layout_weight="1"
-                                  android:text="@string/speed_normal"
-                                  android:textAllCaps="false" />
-
-                              <com.google.android.material.button.MaterialButton
-                                  android:id="@+id/btnFast"
-                                  style="@style/Widget.Material3.Button.OutlinedButton"
-                                  android:layout_width="0dp"
-                                  android:layout_height="46dp"
-                                  android:layout_weight="1"
-                                  android:text="@string/speed_fast"
-                                  android:textAllCaps="false" />
-                          </com.google.android.material.button.MaterialButtonToggleGroup>
-
-                          <TextView
-                              android:layout_width="match_parent"
-                              android:layout_height="wrap_content"
-                              android:layout_marginTop="10dp"
-                              android:text="@string/speed_hint"
-                              android:textColor="@color/muted"
-                              android:textSize="13sp" />
-                      </LinearLayout>
-                  </com.google.android.material.card.MaterialCardView>
-
-                  <com.google.android.material.card.MaterialCardView
-                      android:layout_width="match_parent"
-                      android:layout_height="wrap_content"
-                      android:layout_marginTop="14dp"
-                      app:cardBackgroundColor="@color/card"
-                      app:cardCornerRadius="20dp"
-                      app:cardElevation="0dp"
-                      app:strokeColor="@color/stroke"
-                      app:strokeWidth="1dp">
-
-                      <LinearLayout
-                          android:layout_width="match_parent"
-                          android:layout_height="wrap_content"
-                          android:orientation="vertical"
-                          android:padding="18dp">
-
-                          <TextView
-                              android:layout_width="match_parent"
-                              android:layout_height="wrap_content"
-                              android:text="@string/stop_after_title"
-                              android:textColor="@color/ink"
-                              android:textSize="18sp"
-                              android:textStyle="bold" />
-
-                          <LinearLayout
-                              android:layout_width="match_parent"
-                              android:layout_height="wrap_content"
-                              android:layout_marginTop="10dp"
-                              android:gravity="center_vertical"
-                              android:orientation="horizontal">
-
-                              <com.google.android.material.button.MaterialButton
-                                  android:id="@+id/btnMinus"
-                                  style="@style/Widget.Material3.Button.OutlinedButton"
-                                  android:layout_width="56dp"
-                                  android:layout_height="56dp"
-                                  android:insetTop="0dp"
-                                  android:insetBottom="0dp"
-                                  android:text="@string/minus"
-                                  android:textSize="20sp"
-                                  app:cornerRadius="16dp" />
-
-                              <TextView
-                                  android:id="@+id/limitLabel"
-                                  android:layout_width="0dp"
-                                  android:layout_height="wrap_content"
-                                  android:layout_weight="1"
-                                  android:gravity="center"
-                                  android:text="@string/limit_default"
-                                  android:textColor="@color/ink"
-                                  android:textSize="34sp"
-                                  android:textStyle="bold" />
-
-                              <com.google.android.material.button.MaterialButton
-                                  android:id="@+id/btnPlus"
-                                  style="@style/Widget.Material3.Button.OutlinedButton"
-                                  android:layout_width="56dp"
-                                  android:layout_height="56dp"
-                                  android:insetTop="0dp"
-                                  android:insetBottom="0dp"
-                                  android:text="@string/plus"
-                                  android:textSize="20sp"
-                                  app:cornerRadius="16dp" />
-                          </LinearLayout>
-
-                          <TextView
-                              android:layout_width="match_parent"
-                              android:layout_height="wrap_content"
-                              android:gravity="center"
-                              android:text="@string/actions_label"
-                              android:textColor="@color/muted"
-                              android:textSize="13sp" />
-                      </LinearLayout>
-                  </com.google.android.material.card.MaterialCardView>
-
-                  <com.google.android.material.button.MaterialButton
-                      android:id="@+id/btnStart"
-                      android:layout_width="match_parent"
-                      android:layout_height="58dp"
-                      android:layout_marginTop="18dp"
-                      android:layout_marginBottom="26dp"
-                      android:backgroundTint="@color/brand"
-                      android:text="@string/start_follow"
-                      android:textAllCaps="false"
-                      android:textColor="#FFFFFF"
-                      android:textSize="16sp"
-                      android:textStyle="bold"
-                      app:cornerRadius="18dp" />
-
-                  <TextView
-                      android:layout_width="match_parent"
-                      android:layout_height="wrap_content"
-                      android:layout_marginBottom="20dp"
-                      android:gravity="center"
-                      android:text="@string/footer"
-                      android:textColor="@color/muted"
-                      android:textSize="12sp" />
-              </LinearLayout>
-          </ScrollView>
-          EOF_LAYOUT
-
-          echo "Generated file tree:"
-          find . -type f -not -path './.git/*' | sort
-
-      - name: Build debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
-
-      - name: Collect APK
-        run: |
-          mkdir -p out
-          cp app/build/outputs/apk/debug/app-debug.apk out/FollowTT.apk
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: FollowTT-apk
-          path: out/FollowTT.apk
-          retention-days: 30
+                          app:
