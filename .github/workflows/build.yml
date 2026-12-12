@@ -85,8 +85,8 @@ jobs:
                   applicationId = "com.followtt.app"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 3
-                  versionName = "1.2"
+                  versionCode = 4
+                  versionName = "1.3"
               }
 
               buildTypes {
@@ -182,7 +182,7 @@ jobs:
 
               private SharedPreferences prefs;
 
-              private int delayMs = 150;
+              private int delayMs = 90;
               private int limit = 5000;
               private String mode = "follow";
 
@@ -217,11 +217,11 @@ jobs:
                   limitLabel = findViewById(R.id.limitLabel);
                   statusPill = findViewById(R.id.statusPill);
 
-                  delayMs = prefs.getInt("delay", 150);
+                  delayMs = prefs.getInt("delay", 90);
                   limit = prefs.getInt("limit", 5000);
                   mode = prefs.getString("mode", "follow");
 
-                  slider.setValue(clamp(delayMs, 50, 1000));
+                  slider.setValue(clamp(delayMs, 30, 800));
                   updateSpeedLabel();
                   updateLimitLabel();
                   applyMode(mode);
@@ -234,9 +234,9 @@ jobs:
 
                   toggle.addOnButtonCheckedListener((group, checkedId, isChecked) -> {
                       if (!isChecked) return;
-                      if (checkedId == R.id.btnSlow) setDelay(600);
-                      else if (checkedId == R.id.btnNormal) setDelay(200);
-                      else if (checkedId == R.id.btnFast) setDelay(80);
+                      if (checkedId == R.id.btnSlow) setDelay(400);
+                      else if (checkedId == R.id.btnNormal) setDelay(150);
+                      else if (checkedId == R.id.btnFast) setDelay(60);
                   });
 
                   cardFollow.setOnClickListener(v -> applyMode("follow"));
@@ -398,9 +398,10 @@ jobs:
               private volatile boolean running = false;
               private volatile boolean paused = false;
               private boolean pendingConfirm = false;
+              private int confirmTries = 0;
 
               private String mode = "follow";
-              private int delayMs = 150;
+              private int delayMs = 90;
               private int limit = 5000;
               private int count = 0;
               private int emptyScrolls = 0;
@@ -443,12 +444,13 @@ jobs:
 
               public void start(String mode, int delayMs, int limit) {
                   this.mode = mode;
-                  this.delayMs = Math.max(50, delayMs);
+                  this.delayMs = Math.max(30, delayMs);
                   this.limit = Math.max(1, limit);
                   this.count = 0;
                   this.emptyScrolls = 0;
                   this.lastSignature = "";
                   this.pendingConfirm = false;
+                  this.confirmTries = 0;
                   this.paused = false;
                   this.running = true;
 
@@ -456,7 +458,7 @@ jobs:
                   showOverlay();
                   updateCounter();
                   setStatus("Waiting for list");
-                  handler.postDelayed(loop, 500);
+                  handler.postDelayed(loop, 400);
               }
 
               public void togglePause() {
@@ -469,6 +471,7 @@ jobs:
                   running = false;
                   paused = false;
                   pendingConfirm = false;
+                  confirmTries = 0;
                   handler.removeCallbacksAndMessages(null);
                   hideOverlay();
               }
@@ -502,7 +505,7 @@ jobs:
 
                   AccessibilityNodeInfo root = getRootInActiveWindow();
                   if (root == null) {
-                      post(120);
+                      post(90);
                       return;
                   }
 
@@ -510,7 +513,7 @@ jobs:
                   String pkg = pkgCs == null ? "" : pkgCs.toString();
                   if (!isTikTok(pkg)) {
                       setStatus("Waiting for list");
-                      post(350);
+                      post(300);
                       return;
                   }
 
@@ -522,11 +525,15 @@ jobs:
                       if (confirm != null) {
                           confirm.performAction(AccessibilityNodeInfo.ACTION_CLICK);
                           pendingConfirm = false;
+                          confirmTries = 0;
                           count++;
                           updateCounter();
-                          post(Math.max(delayMs, 260));
+                          post(Math.max(delayMs, 140));
+                      } else if (++confirmTries < 4) {
+                          post(70);
                       } else {
                           pendingConfirm = false;
+                          confirmTries = 0;
                           post(delayMs);
                       }
                       return;
@@ -537,8 +544,8 @@ jobs:
 
                   if (target != null) {
                       long now = SystemClock.uptimeMillis();
-                      if (now - lastClickAt < 70) {
-                          post(50);
+                      if (now - lastClickAt < 45) {
+                          post(30);
                           return;
                       }
                       target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
@@ -547,11 +554,12 @@ jobs:
 
                       if ("unfollow".equals(mode)) {
                           pendingConfirm = true;
-                          post(Math.max(delayMs, 280));
+                          confirmTries = 0;
+                          post(70);
                       } else {
                           count++;
                           updateCounter();
-                          post(Math.max(delayMs, 130));
+                          post(Math.max(delayMs, 70));
                       }
                       return;
                   }
@@ -572,11 +580,11 @@ jobs:
                   if (emptyScrolls == 0) {
                       setStatus("Scrolling");
                       swipeUp();
-                      post(delayMs + 260);
+                      post(delayMs + 170);
                   } else {
                       setStatus("Loading");
                       swipeUp();
-                      post(900);
+                      post(850);
                   }
               }
 
@@ -735,7 +743,7 @@ jobs:
                   path.lineTo(w * 0.5f, h * 0.25f);
 
                   GestureDescription.StrokeDescription stroke =
-                          new GestureDescription.StrokeDescription(path, 0, 300);
+                          new GestureDescription.StrokeDescription(path, 0, 260);
                   GestureDescription gesture = new GestureDescription.Builder()
                           .addStroke(stroke)
                           .build();
@@ -903,7 +911,7 @@ jobs:
               <string name="unfollow_body">Clean up following</string>
 
               <string name="speed_title">Speed</string>
-              <string name="speed_default">400 / min</string>
+              <string name="speed_default">666 / min</string>
               <string name="speed_slow">Slow</string>
               <string name="speed_normal">Normal</string>
               <string name="speed_fast">Fast</string>
@@ -1272,9 +1280,9 @@ jobs:
                               android:layout_height="wrap_content"
                               android:layout_marginTop="6dp"
                               android:stepSize="10"
-                              android:value="150"
-                              android:valueFrom="50"
-                              android:valueTo="1000"
+                              android:value="90"
+                              android:valueFrom="30"
+                              android:valueTo="800"
                               app:labelBehavior="gone"
                               app:thumbColor="@color/brand"
                               app:trackColorActive="@color/brand"
