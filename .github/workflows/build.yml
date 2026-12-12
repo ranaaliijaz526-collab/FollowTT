@@ -85,8 +85,8 @@ jobs:
                   applicationId = "com.followtt.app"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 7
-                  versionName = "1.6"
+                  versionCode = 8
+                  versionName = "1.7"
               }
 
               buildTypes {
@@ -382,6 +382,9 @@ jobs:
               private static final String MODE_FOLLOW = "follow";
               private static final String MODE_UNFOLLOW = "unfollow";
 
+              private static final long END_GRACE_MS = 30000L;
+              private static final long TEXT_COOLDOWN_MS = 1500L;
+
               private static final String[] TIKTOK_PACKAGES = {
                       "com.zhiliaoapp.musically",
                       "com.ss.android.ugc.trill",
@@ -389,15 +392,15 @@ jobs:
               };
 
               private static final Set<String> FOLLOW_TEXTS = set(
-                      "Follow", "Follow back", "Follow Back", "Followback",
+                      "follow", "follow back", "followback", "follow back.",
                       "\u5173\u6ce8", "\u56de\u5173");
 
               private static final Set<String> FOLLOWING_TEXTS = set(
-                      "Following", "Friends", "Following back", "Followed",
+                      "following", "friends", "following back", "followed",
                       "\u5df2\u5173\u6ce8", "\u4e92\u76f8\u5173\u6ce8", "\u670b\u53cb");
 
               private static final Set<String> CONFIRM_TEXTS = set(
-                      "Unfollow", "Unfollow back", "Unfollow user",
+                      "unfollow", "unfollow back", "unfollow user",
                       "\u53d6\u6d88\u5173\u6ce8");
 
               private static Set<String> set(String... v) {
@@ -408,6 +411,7 @@ jobs:
               private final Runnable loop = this::step;
 
               private final Set<String> skipped = new HashSet<>();
+              private final ArrayList<Integer> tappedYs = new ArrayList<>();
 
               private WindowManager windowManager;
               private View overlayView;
@@ -428,11 +432,15 @@ jobs:
 
               private String mode = MODE_FOLLOW;
               private String activeMode = MODE_FOLLOW;
+              private boolean corrected = false;
               private boolean lite = false;
               private int delayMs = 80;
               private int limit = 5000;
               private int count = 0;
-              private int stale = 0;
+              private int cntFollow = 0;
+              private int cntFollowing = 0;
+              private long staleSince = 0L;
+              private long lastTextHitAt = 0L;
               private String lastSignature = "";
               private long lastClickAt = 0L;
 
@@ -467,7 +475,11 @@ jobs:
                   this.delayMs = Math.max(20, delayMs);
                   this.limit = Math.max(1, limit);
                   this.count = 0;
-                  this.stale = 0;
+                  this.corrected = false;
+                  this.cntFollow = 0;
+                  this.cntFollowing = 0;
+                  this.staleSince = 0L;
+                  this.lastTextHitAt = 0L;
                   this.lastSignature = "";
                   this.pendingConfirm = false;
                   this.confirmTries = 0;
@@ -478,6 +490,7 @@ jobs:
                   this.paused = false;
                   this.running = true;
                   this.skipped.clear();
+                  this.tappedYs.clear();
 
                   handler.removeCallbacksAndMessages(null);
                   showOverlay();
@@ -502,6 +515,7 @@ jobs:
                   lastTapRect = null;
                   lastSeenRect = null;
                   skipped.clear();
+                  tappedYs.clear();
                   handler.removeCallbacksAndMessages(null);
                   hideOverlay();
               }
@@ -517,7 +531,7 @@ jobs:
                       Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
                   } catch (Throwable ignored) {
                   }
-                  handler.postDelayed(this::hideOverlay, 1500);
+                  handler.postDelayed(this::hideOverlay, 2000);
               }
 
               private void post(long ms) {
@@ -525,7 +539,8 @@ jobs:
               }
 
               private String statusForApp() {
-                  return (lite ? "Lite" : "TikTok") + " - " + activeMode;
+                  return (lite ? "Lite" : "TikTok") + " - " + activeMode
+                          + " " + cntFollow + "/" + cntFollowing;
               }
 
               private void step() {
@@ -546,10 +561,7 @@ jobs:
                   }
 
                   String pkg = pkgOf(root);
-                  if (isTikTok(pkg)) {
-                      lite = isLite(pkg);
-                      activeMode = lite ? MODE_FOLLOW : MODE_UNFOLLOW;
-                  }
+                  lite = isLite(pkg);
 
                   DisplayMetrics dm = getResources().getDisplayMetrics();
                   int sw = dm.widthPixels;
@@ -563,7 +575,7 @@ jobs:
                           confirmTries = 0;
                           lastTapRect = null;
                           count++;
-                          stale = 0;
+                          staleSince = 0L;
                           updateCounter();
                           post(Math.max(delayMs, 95));
                       } else if (++confirmTries < 4) {
@@ -592,7 +604,12 @@ jobs:
                   }
 
                   AccessibilityNodeInfo label = findTarget(root, activeMode, sw, sh);
-                  if (label == null) {
+                  boolean fromText = label != null;
+
+                  if (fromText) {
+                      lastTextHitAt = SystemClock.uptimeMillis();
+                      applyCorrection();
+                  } else if (SystemClock.uptimeMillis() - lastTextHitAt > TEXT_COOLDOWN_MS) {
                       label = findButtonFallback(root, sw, sh);
                   }
 
@@ -612,41 +629,87 @@ jobs:
                       lastSeenRect = target;
                       clickLabel(label, sw);
                       lastClickAt = now;
-                      lastTapRect = target;
-                      stale = 0;
+                      staleSince = 0L;
                       setStatus(statusForApp());
 
                       if (MODE_UNFOLLOW.equals(activeMode)) {
+                          lastTapRect = target;
                           pendingConfirm = true;
                           confirmTries = 0;
                           post(55);
-                      } else {
+                      } else if (fromText) {
+                          lastTapRect = target;
                           verifying = true;
                           followAttempts = 0;
                           post(150);
+                      } else {
+                          lastTapRect = null;
+                          tappedYs.add(target.centerY());
+                          count++;
+                          updateCounter();
+                          post(Math.max(delayMs, 120));
                       }
                       return;
                   }
 
+                  int[] slot = null;
+                  if (SystemClock.uptimeMillis() - lastTextHitAt > TEXT_COOLDOWN_MS) {
+                      slot = rowSlot(root, sw, sh);
+                  }
+
+                  if (slot != null) {
+                      tap(slot[0], slot[1]);
+                      tappedYs.add(slot[1]);
+                      lastClickAt = SystemClock.uptimeMillis();
+                      staleSince = 0L;
+                      count++;
+                      updateCounter();
+                      setStatus(statusForApp());
+                      post(Math.max(delayMs, 130));
+                      return;
+                  }
+
                   String signature = signature(root);
-                  if (signature.equals(lastSignature)) {
-                      stale++;
-                  } else {
-                      stale = 0;
+                  long now = SystemClock.uptimeMillis();
+                  if (!signature.equals(lastSignature)) {
+                      staleSince = now;
+                  } else if (staleSince == 0L) {
+                      staleSince = now;
                   }
                   lastSignature = signature;
 
-                  if (stale >= 10) {
+                  long waited = now - staleSince;
+                  if (waited >= END_GRACE_MS) {
                       finish("Done - end of list (" + count + ")");
                       return;
                   }
 
                   skipped.clear();
-                  setStatus(stale == 0 ? "Scrolling" : "Loading");
+                  tappedYs.clear();
+
+                  if (waited > 2000L) {
+                      setStatus("Loading " + (waited / 1000) + "s");
+                  } else {
+                      setStatus(statusForApp());
+                  }
+
                   if (!scrollList(root, sw, sh)) {
                       swipeList(sw, sh);
                   }
-                  post(stale == 0 ? delayMs + 240 : 1000);
+                  post(waited > 2000L ? 1000 : delayMs + 240);
+              }
+
+              private void applyCorrection() {
+                  if (corrected) return;
+                  if (MODE_FOLLOW.equals(activeMode) && cntFollow == 0 && cntFollowing >= 3) {
+                      activeMode = MODE_UNFOLLOW;
+                      corrected = true;
+                      skipped.clear();
+                  } else if (MODE_UNFOLLOW.equals(activeMode) && cntFollowing == 0 && cntFollow >= 3) {
+                      activeMode = MODE_FOLLOW;
+                      corrected = true;
+                      skipped.clear();
+                  }
               }
 
               private void verify(AccessibilityNodeInfo root, int sw, int sh) {
@@ -658,12 +721,12 @@ jobs:
                   }
 
                   String current = textAt(root, target);
-                  if (current != null && FOLLOWING_TEXTS.contains(current)) {
+                  if (current != null && FOLLOWING_TEXTS.contains(current.toLowerCase())) {
                       verifying = false;
                       lastTapRect = null;
                       followAttempts = 0;
                       count++;
-                      stale = 0;
+                      staleSince = 0L;
                       updateCounter();
                       post(Math.max(delayMs, 70));
                       return;
@@ -676,7 +739,7 @@ jobs:
                       lastTapRect = null;
                       followAttempts = 0;
                       count++;
-                      stale = 0;
+                      staleSince = 0L;
                       updateCounter();
                       post(Math.max(delayMs, 190));
                       return;
@@ -692,6 +755,7 @@ jobs:
                   verifying = false;
                   followAttempts = 0;
                   skipped.add(key(target));
+                  tappedYs.add(target.centerY());
                   lastTapRect = null;
                   post(delayMs);
               }
@@ -699,7 +763,7 @@ jobs:
               private String textAt(AccessibilityNodeInfo root, Rect target) {
                   ArrayList<AccessibilityNodeInfo> all = new ArrayList<>();
                   collect(root, all, 0);
-                  int tol = dp(14);
+                  int tol = dp(20);
                   for (AccessibilityNodeInfo n : all) {
                       Rect r = boundsOf(n);
                       if (r == null) continue;
@@ -722,7 +786,7 @@ jobs:
               }
 
               private boolean isLite(String pkg) {
-                  return pkg.endsWith(".go") || pkg.contains(".lite") || pkg.contains("lite");
+                  return pkg.endsWith(".go") || pkg.contains("lite");
               }
 
               private String pkgOf(AccessibilityNodeInfo root) {
@@ -732,24 +796,34 @@ jobs:
 
               private AccessibilityNodeInfo findTarget(AccessibilityNodeInfo root, String mode,
                                                        int sw, int sh) {
-                  Set<String> targets = MODE_FOLLOW.equals(mode) ? FOLLOW_TEXTS : FOLLOWING_TEXTS;
-
                   ArrayList<AccessibilityNodeInfo> all = new ArrayList<>();
                   collect(root, all, 0);
+
+                  boolean wantFollow = MODE_FOLLOW.equals(mode);
+
+                  cntFollow = 0;
+                  cntFollowing = 0;
 
                   ArrayList<AccessibilityNodeInfo> hits = new ArrayList<>();
                   ArrayList<Integer> ys = new ArrayList<>();
 
                   for (AccessibilityNodeInfo n : all) {
-                      if (!matches(n, targets)) continue;
-
                       Rect r = boundsOf(n);
                       if (r == null) continue;
+
+                      boolean f = matches(n, FOLLOW_TEXTS);
+                      boolean g = matches(n, FOLLOWING_TEXTS);
+                      if (!f && !g) continue;
+
                       if (r.height() < dp(8) || r.height() > sh / 5) continue;
                       if (r.width() > sw * 0.72f) continue;
-                      if (r.centerX() < sw * 0.40f) continue;
-                      if (r.centerY() < sh * 0.11f) continue;
-                      if (r.centerY() > sh * 0.98f) continue;
+                      if (r.centerX() < sw * 0.35f) continue;
+                      if (r.centerY() < sh * 0.11f || r.centerY() > sh * 0.98f) continue;
+
+                      if (f) cntFollow++;
+                      if (g) cntFollowing++;
+
+                      if (wantFollow ? !f : !g) continue;
                       if (skipped.contains(key(r))) continue;
 
                       hits.add(n);
@@ -779,8 +853,7 @@ jobs:
                   }
                   if (group.size() > bestGroup.size()) bestGroup = new ArrayList<>(group);
 
-                  int pick = bestGroup.get(0);
-                  return hits.get(pick);
+                  return hits.get(bestGroup.get(0));
               }
 
               private AccessibilityNodeInfo findButtonFallback(AccessibilityNodeInfo root, int sw, int sh) {
@@ -793,17 +866,18 @@ jobs:
                   for (AccessibilityNodeInfo n : all) {
                       if (!n.isClickable() || !n.isEnabled()) continue;
                       if (matches(n, FOLLOWING_TEXTS)) continue;
+                      if (matches(n, FOLLOW_TEXTS)) continue;
 
                       String cls = str(n.getClassName());
-                      if (!cls.contains("Button") && !cls.contains("TextView")) continue;
+                      if (cls.contains("Scroll") || cls.contains("Layout")) continue;
 
                       Rect r = boundsOf(n);
                       if (r == null) continue;
-                      if (r.centerX() < sw * 0.78f) continue;
-                      if (r.height() < dp(20) || r.height() > dp(64)) continue;
-                      if (r.width() > sw * 0.48f) continue;
+                      if (r.centerX() < sw * 0.74f) continue;
+                      if (r.height() < dp(18) || r.height() > dp(70)) continue;
+                      if (r.width() > sw * 0.52f) continue;
                       if (r.centerY() < sh * 0.12f) continue;
-                      if (skipped.contains(key(r))) continue;
+                      if (isTappedY(r.centerY())) continue;
 
                       if (r.centerY() < bestY) {
                           bestY = r.centerY();
@@ -811,6 +885,44 @@ jobs:
                       }
                   }
                   return best;
+              }
+
+              private int[] rowSlot(AccessibilityNodeInfo root, int sw, int sh) {
+                  ArrayList<AccessibilityNodeInfo> all = new ArrayList<>();
+                  collect(root, all, 0);
+
+                  int bestY = Integer.MAX_VALUE;
+
+                  for (AccessibilityNodeInfo n : all) {
+                      CharSequence t = n.getText();
+                      if (t == null) continue;
+
+                      String s = t.toString().trim();
+                      if (s.length() < 2 || s.length() > 34) continue;
+                      if (s.contains("\n")) continue;
+                      if (matches(n, FOLLOW_TEXTS) || matches(n, FOLLOWING_TEXTS)) continue;
+
+                      Rect r = boundsOf(n);
+                      if (r == null) continue;
+                      if (r.centerX() > sw * 0.56f) continue;
+                      if (r.height() < dp(14) || r.height() > sh * 0.09f) continue;
+                      if (r.width() < sw * 0.12f) continue;
+                      if (r.centerY() < sh * 0.12f || r.centerY() > sh * 0.95f) continue;
+                      if (isTappedY(r.centerY())) continue;
+
+                      if (r.centerY() < bestY) bestY = r.centerY();
+                  }
+
+                  if (bestY == Integer.MAX_VALUE) return null;
+                  return new int[]{(int) (sw * 0.85f), bestY};
+              }
+
+              private boolean isTappedY(int y) {
+                  int tol = dp(18);
+                  for (int v : tappedYs) {
+                      if (Math.abs(v - y) <= tol) return true;
+                  }
+                  return false;
               }
 
               private AccessibilityNodeInfo findConfirm(AccessibilityNodeInfo root, int sw, int sh) {
@@ -860,15 +972,26 @@ jobs:
 
               private boolean matches(AccessibilityNodeInfo node, Set<String> texts) {
                   CharSequence text = node.getText();
-                  if (text != null && texts.contains(text.toString().trim())) return true;
+                  if (text != null && hit(text.toString(), texts)) return true;
 
                   CharSequence desc = node.getContentDescription();
                   if (desc != null) {
-                      String d = desc.toString().trim();
-                      if (texts.contains(d)) return true;
+                      String d = desc.toString();
+                      if (hit(d, texts)) return true;
                       int comma = d.indexOf(',');
-                      if (comma > 0 && texts.contains(d.substring(0, comma).trim())) return true;
+                      if (comma > 0 && hit(d.substring(0, comma), texts)) return true;
+                      int at = d.indexOf('@');
+                      if (at > 0 && hit(d.substring(0, at), texts)) return true;
                   }
+                  return false;
+              }
+
+              private boolean hit(String raw, Set<String> texts) {
+                  String s = raw.trim().toLowerCase();
+                  if (s.isEmpty()) return false;
+                  if (texts.contains(s)) return true;
+                  int space = s.indexOf(' ');
+                  if (space > 0 && texts.contains(s.substring(0, space))) return true;
                   return false;
               }
 
@@ -919,11 +1042,11 @@ jobs:
 
               private void swipeList(int sw, int sh) {
                   int x = (int) (sw * 0.5f);
-                  int from = (int) (sh * 0.82f);
+                  int from = (int) (sh * 0.80f);
                   if (lastSeenRect != null) {
-                      from = Math.min((int) (sh * 0.88f), lastSeenRect.bottom + dp(30));
+                      from = Math.min((int) (sh * 0.86f), lastSeenRect.bottom + dp(30));
                   }
-                  int to = Math.max((int) (sh * 0.20f), from - (int) (sh * 0.35f));
+                  int to = Math.max((int) (sh * 0.22f), from - (int) (sh * 0.32f));
 
                   Path path = new Path();
                   path.moveTo(x, from);
@@ -1175,7 +1298,7 @@ jobs:
               <string name="speed_slow">Slow</string>
               <string name="speed_normal">Normal</string>
               <string name="speed_fast">Fast</string>
-              <string name="speed_hint">Mode follows the app: Lite follows, TikTok unfollows.</string>
+              <string name="speed_hint">Tap Follow for TikTok Lite, Unfollow for TikTok. The run uses the card you pick.</string>
 
               <string name="stop_after_title">Stop after</string>
               <string name="limit_default">5000</string>
@@ -1184,7 +1307,7 @@ jobs:
               <string name="actions_label">actions</string>
 
               <string name="start_follow">Start following</string>
-              <string name="footer">Open your Followers list in TikTok Lite or Following list in TikTok, then press start.</string>
+              <string name="footer">Pick Follow or Unfollow above, open the matching list in TikTok, then press start.</string>
           </resources>
           EOF_STRINGS
 
@@ -1282,7 +1405,6 @@ jobs:
               android:description="@string/accessibility_desc"
               android:isAccessibilityTool="true"
               android:notificationTimeout="50"
-              android:packageNames="com.zhiliaoapp.musically,com.zhiliaoapp.musically.go,com.ss.android.ugc.trill,com.ss.android.ugc.trill.go,com.ss.android.ugc.aweme,com.ss.android.ugc.aweme.lite"
               android:settingsActivity="com.followtt.app.MainActivity" />
           EOF_ACC
 
