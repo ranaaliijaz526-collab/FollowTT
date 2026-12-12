@@ -169,4 +169,1692 @@ jobs:
           import androidx.appcompat.app.AppCompatActivity;
 
           import com.google.android.material.button.MaterialButton;
-          import com.google.android.material.button.M
+          import com.google.android.material.button.MaterialButtonToggleGroup;
+          import com.google.android.material.card.MaterialCardView;
+          import com.google.android.material.slider.Slider;
+
+          import java.util.Locale;
+
+          public class MainActivity extends AppCompatActivity {
+
+              private static final int COLOR_STROKE = 0xFFE6E6EE;
+              private static final int COLOR_STROKE_ACTIVE = 0xFF5B4BFF;
+
+              private SharedPreferences prefs;
+
+              private int delayMs = 80;
+              private int limit = 5000;
+              private String mode = "follow";
+
+              private MaterialCardView cardFollow;
+              private MaterialCardView cardUnfollow;
+              private MaterialButton btnStart;
+              private MaterialButton btnEnable;
+              private MaterialButton btnMinus;
+              private MaterialButton btnPlus;
+              private MaterialButtonToggleGroup toggle;
+              private Slider slider;
+              private TextView speedLabel;
+              private TextView limitLabel;
+              private TextView statusPill;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  setContentView(R.layout.activity_main);
+
+                  prefs = getSharedPreferences("followtt", MODE_PRIVATE);
+
+                  cardFollow = findViewById(R.id.cardFollow);
+                  cardUnfollow = findViewById(R.id.cardUnfollow);
+                  btnStart = findViewById(R.id.btnStart);
+                  btnEnable = findViewById(R.id.btnEnable);
+                  btnMinus = findViewById(R.id.btnMinus);
+                  btnPlus = findViewById(R.id.btnPlus);
+                  toggle = findViewById(R.id.toggleSpeed);
+                  slider = findViewById(R.id.sliderSpeed);
+                  speedLabel = findViewById(R.id.speedLabel);
+                  limitLabel = findViewById(R.id.limitLabel);
+                  statusPill = findViewById(R.id.statusPill);
+
+                  delayMs = prefs.getInt("delay", 80);
+                  limit = prefs.getInt("limit", 5000);
+                  mode = prefs.getString("mode", "follow");
+
+                  slider.setValue(clamp(delayMs, 20, 800));
+                  updateSpeedLabel();
+                  updateLimitLabel();
+                  applyMode(mode);
+
+                  slider.addOnChangeListener((s, value, fromUser) -> {
+                      delayMs = Math.round(value);
+                      updateSpeedLabel();
+                      toggle.clearChecked();
+                  });
+
+                  toggle.addOnButtonCheckedListener((group, checkedId, isChecked) -> {
+                      if (!isChecked) return;
+                      if (checkedId == R.id.btnSlow) setDelay(400);
+                      else if (checkedId == R.id.btnNormal) setDelay(120);
+                      else if (checkedId == R.id.btnFast) setDelay(30);
+                  });
+
+                  cardFollow.setOnClickListener(v -> applyMode("follow"));
+                  cardUnfollow.setOnClickListener(v -> applyMode("unfollow"));
+
+                  btnMinus.setOnClickListener(v -> {
+                      limit = Math.max(50, limit - 100);
+                      updateLimitLabel();
+                  });
+                  btnPlus.setOnClickListener(v -> {
+                      limit = Math.min(20000, limit + 100);
+                      updateLimitLabel();
+                  });
+
+                  btnEnable.setOnClickListener(v -> openAccessibilitySettings());
+                  btnStart.setOnClickListener(v -> startRun());
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  refreshStatus();
+                  btnEnable.setVisibility(isAccessibilityOn() ? View.GONE : View.VISIBLE);
+              }
+
+              private void refreshStatus() {
+                  if (!isAccessibilityOn()) {
+                      statusPill.setText("Setup needed");
+                      statusPill.setBackgroundResource(R.drawable.pill_warn);
+                  } else if (FollowService.isRunning()) {
+                      statusPill.setText("Running");
+                      statusPill.setBackgroundResource(R.drawable.pill_ok);
+                  } else {
+                      statusPill.setText("Ready");
+                      statusPill.setBackgroundResource(R.drawable.pill_ok);
+                  }
+              }
+
+              private void setDelay(int ms) {
+                  delayMs = ms;
+                  slider.setValue(ms);
+                  updateSpeedLabel();
+              }
+
+              private void updateSpeedLabel() {
+                  int perMin = Math.round(60000f / Math.max(1, delayMs));
+                  speedLabel.setText(String.format(Locale.US, "%d / min", perMin));
+              }
+
+              private void updateLimitLabel() {
+                  limitLabel.setText(String.valueOf(limit));
+              }
+
+              private void applyMode(String m) {
+                  mode = m;
+                  cardFollow.setStrokeColor("follow".equals(m) ? COLOR_STROKE_ACTIVE : COLOR_STROKE);
+                  cardUnfollow.setStrokeColor("unfollow".equals(m) ? COLOR_STROKE_ACTIVE : COLOR_STROKE);
+                  cardFollow.setStrokeWidth("follow".equals(m) ? dp(2) : dp(1));
+                  cardUnfollow.setStrokeWidth("unfollow".equals(m) ? dp(2) : dp(1));
+                  btnStart.setText("follow".equals(m) ? "Start following" : "Start unfollowing");
+              }
+
+              private void startRun() {
+                  if (!isAccessibilityOn()) {
+                      Toast.makeText(this, "Turn on FollowTT access first", Toast.LENGTH_SHORT).show();
+                      openAccessibilitySettings();
+                      return;
+                  }
+                  if (FollowService.INSTANCE == null) {
+                      Toast.makeText(this, "Toggle FollowTT off and on in Accessibility, then retry", Toast.LENGTH_LONG).show();
+                      openAccessibilitySettings();
+                      return;
+                  }
+
+                  prefs.edit()
+                          .putInt("delay", delayMs)
+                          .putInt("limit", limit)
+                          .putString("mode", mode)
+                          .apply();
+
+                  FollowService.INSTANCE.start(mode, delayMs, limit);
+                  moveTaskToBack(true);
+              }
+
+              private boolean isAccessibilityOn() {
+                  String enabled = Settings.Secure.getString(
+                          getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+                  if (TextUtils.isEmpty(enabled)) return false;
+                  return enabled.contains(getPackageName() + "/" + FollowService.class.getName())
+                          || enabled.contains(getPackageName() + "/.FollowService");
+              }
+
+              private void openAccessibilitySettings() {
+                  startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+              }
+
+              private int dp(int v) {
+                  return Math.round(v * getResources().getDisplayMetrics().density);
+              }
+
+              private static int clamp(int v, int lo, int hi) {
+                  return Math.max(lo, Math.min(hi, v));
+              }
+          }
+          EOF_MAIN
+
+          cat <<'EOF_SERVICE' | sed 's/^          //' > app/src/main/java/com/followtt/app/FollowService.java
+          package com.followtt.app;
+
+          import android.accessibilityservice.AccessibilityService;
+          import android.accessibilityservice.GestureDescription;
+          import android.content.Intent;
+          import android.graphics.Color;
+          import android.graphics.Path;
+          import android.graphics.PixelFormat;
+          import android.graphics.Rect;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.os.SystemClock;
+          import android.util.DisplayMetrics;
+          import android.view.Gravity;
+          import android.view.MotionEvent;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.view.accessibility.AccessibilityEvent;
+          import android.view.accessibility.AccessibilityNodeInfo;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          import java.util.ArrayList;
+          import java.util.Arrays;
+          import java.util.HashSet;
+          import java.util.List;
+          import java.util.Set;
+
+          public class FollowService extends AccessibilityService {
+
+              public static FollowService INSTANCE;
+
+              private static final String MODE_FOLLOW = "follow";
+              private static final String MODE_UNFOLLOW = "unfollow";
+
+              private static final long END_GRACE_MS = 30000L;
+
+              private static final String[] TIKTOK_PACKAGES = {
+                      "com.zhiliaoapp.musically",
+                      "com.ss.android.ugc.trill",
+                      "com.ss.android.ugc.aweme"
+              };
+
+              private static final Set<String> FOLLOW_TEXTS = set(
+                      "follow", "followback", "\u5173\u6ce8", "\u56de\u5173");
+
+              private static final Set<String> FOLLOWING_TEXTS = set(
+                      "following", "friends", "followed",
+                      "\u5df2\u5173\u6ce8", "\u4e92\u76f8\u5173\u6ce8", "\u670b\u53cb");
+
+              private static final Set<String> CONFIRM_TEXTS = set(
+                      "unfollow", "\u53d6\u6d88\u5173\u6ce8");
+
+              private static Set<String> set(String... v) {
+                  return new HashSet<>(Arrays.asList(v));
+              }
+
+              private final Handler handler = new Handler(Looper.getMainLooper());
+              private final Runnable loop = this::step;
+
+              private final Set<String> skipped = new HashSet<>();
+              private final ArrayList<Integer> tappedYs = new ArrayList<>();
+
+              private WindowManager windowManager;
+              private View overlayView;
+              private WindowManager.LayoutParams overlayParams;
+              private TextView countLabel;
+              private TextView statusLabel;
+
+              private volatile boolean running = false;
+              private volatile boolean paused = false;
+
+              private boolean pendingConfirm = false;
+              private int confirmTries = 0;
+
+              private boolean verifying = false;
+              private int followAttempts = 0;
+              private Rect lastTapRect;
+              private Rect lastSeenRect;
+
+              private String mode = MODE_FOLLOW;
+              private String activeMode = MODE_FOLLOW;
+              private boolean corrected = false;
+              private boolean lite = false;
+              private int delayMs = 80;
+              private int limit = 5000;
+              private int count = 0;
+              private int cntFollow = 0;
+              private int cntFollowing = 0;
+              private int nodeCount = 0;
+              private long staleSince = 0L;
+              private String lastSignature = "";
+              private long lastClickAt = 0L;
+
+              @Override
+              protected void onServiceConnected() {
+                  super.onServiceConnected();
+                  INSTANCE = this;
+              }
+
+              @Override
+              public void onAccessibilityEvent(AccessibilityEvent event) {
+              }
+
+              @Override
+              public void onInterrupt() {
+              }
+
+              @Override
+              public boolean onUnbind(Intent intent) {
+                  stop();
+                  INSTANCE = null;
+                  return super.onUnbind(intent);
+              }
+
+              public static boolean isRunning() {
+                  return INSTANCE != null && INSTANCE.running;
+              }
+
+              public void start(String mode, int delayMs, int limit) {
+                  this.mode = mode;
+                  this.activeMode = mode;
+                  this.delayMs = Math.max(20, delayMs);
+                  this.limit = Math.max(1, limit);
+                  this.count = 0;
+                  this.corrected = false;
+                  this.cntFollow = 0;
+                  this.cntFollowing = 0;
+                  this.nodeCount = 0;
+                  this.staleSince = 0L;
+                  this.lastSignature = "";
+                  this.pendingConfirm = false;
+                  this.confirmTries = 0;
+                  this.verifying = false;
+                  this.followAttempts = 0;
+                  this.lastTapRect = null;
+                  this.lastSeenRect = null;
+                  this.paused = false;
+                  this.running = true;
+                  this.skipped.clear();
+                  this.tappedYs.clear();
+
+                  handler.removeCallbacksAndMessages(null);
+                  showOverlay();
+                  updateCounter();
+                  setStatus("Waiting for list");
+                  handler.postDelayed(loop, 500);
+              }
+
+              public void togglePause() {
+                  paused = !paused;
+                  setStatus(paused ? "Paused" : statusForApp());
+                  if (!paused) handler.post(loop);
+              }
+
+              public void stop() {
+                  running = false;
+                  paused = false;
+                  pendingConfirm = false;
+                  confirmTries = 0;
+                  verifying = false;
+                  followAttempts = 0;
+                  lastTapRect = null;
+                  lastSeenRect = null;
+                  skipped.clear();
+                  tappedYs.clear();
+                  handler.removeCallbacksAndMessages(null);
+                  hideOverlay();
+              }
+
+              private void finish(String message) {
+                  running = false;
+                  paused = false;
+                  verifying = false;
+                  pendingConfirm = false;
+                  handler.removeCallbacksAndMessages(null);
+                  setStatus(message);
+                  try {
+                      Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+                  } catch (Throwable ignored) {
+                  }
+                  handler.postDelayed(this::hideOverlay, 2000);
+              }
+
+              private void post(long ms) {
+                  if (running) handler.postDelayed(loop, ms);
+              }
+
+              private String statusForApp() {
+                  return (lite ? "Lite" : "TT") + " " + activeMode
+                          + " " + cntFollow + "/" + cntFollowing
+                          + " n" + nodeCount;
+              }
+
+              private void step() {
+                  if (!running) return;
+                  if (paused) {
+                      handler.postDelayed(loop, 250);
+                      return;
+                  }
+                  if (count >= limit) {
+                      finish("Done - " + count + " actions");
+                      return;
+                  }
+
+                  AccessibilityNodeInfo root = getRootInActiveWindow();
+                  if (root == null) {
+                      post(120);
+                      return;
+                  }
+
+                  String pkg = pkgOf(root);
+                  lite = isLite(pkg);
+
+                  DisplayMetrics dm = getResources().getDisplayMetrics();
+                  int sw = dm.widthPixels;
+                  int sh = dm.heightPixels;
+
+                  if (pendingConfirm) {
+                      AccessibilityNodeInfo confirm = findConfirm(root, sw, sh);
+                      if (confirm != null) {
+                          clickLabel(confirm, sw);
+                          pendingConfirm = false;
+                          confirmTries = 0;
+                          lastTapRect = null;
+                          count++;
+                          staleSince = 0L;
+                          updateCounter();
+                          post(Math.max(delayMs, 95));
+                      } else if (++confirmTries < 4) {
+                          post(45);
+                      } else {
+                          pendingConfirm = false;
+                          confirmTries = 0;
+                          lastTapRect = null;
+                          post(delayMs);
+                      }
+                      return;
+                  }
+
+                  if (verifying) {
+                      verify(root, sw, sh);
+                      return;
+                  }
+
+                  if (MODE_FOLLOW.equals(activeMode)) {
+                      Rect stray = popupRect(root, sw, sh);
+                      if (stray != null) {
+                          tapScrim(stray, sw);
+                          post(180);
+                          return;
+                      }
+                  }
+
+                  AccessibilityNodeInfo label = findTarget(root, activeMode, sw, sh);
+                  boolean fromText = label != null;
+                  if (fromText) applyCorrection();
+
+                  if (label != null) {
+                      long now = SystemClock.uptimeMillis();
+                      if (now - lastClickAt < 25) {
+                          post(25);
+                          return;
+                      }
+
+                      Rect target = boundsOf(label);
+                      if (target == null) {
+                          post(60);
+                          return;
+                      }
+
+                      lastSeenRect = target;
+                      clickLabel(label, sw);
+                      lastClickAt = now;
+                      staleSince = 0L;
+                      setStatus(statusForApp());
+
+                      if (MODE_UNFOLLOW.equals(activeMode)) {
+                          lastTapRect = target;
+                          pendingConfirm = true;
+                          confirmTries = 0;
+                          post(55);
+                      } else if (fromText) {
+                          lastTapRect = target;
+                          verifying = true;
+                          followAttempts = 0;
+                          post(150);
+                      } else {
+                          lastTapRect = null;
+                          tappedYs.add(target.centerY());
+                          count++;
+                          updateCounter();
+                          post(Math.max(delayMs, 120));
+                      }
+                      return;
+                  }
+
+                  AccessibilityNodeInfo btn = findButtonFallback(root, sw, sh);
+                  if (btn != null) {
+                      Rect r = boundsOf(btn);
+                      if (r != null) {
+                          if (SystemClock.uptimeMillis() - lastClickAt < 25) {
+                              post(25);
+                              return;
+                          }
+                          lastSeenRect = r;
+                          clickLabel(btn, sw);
+                          lastClickAt = SystemClock.uptimeMillis();
+                          tappedYs.add(r.centerY());
+                          staleSince = 0L;
+                          count++;
+                          updateCounter();
+                          setStatus(statusForApp());
+                          post(Math.max(delayMs, 120));
+                          return;
+                      }
+                  }
+
+                  int[] slot = rowSlot(root, sw, sh);
+                  if (slot != null) {
+                      tap(slot[0], slot[1]);
+                      tappedYs.add(slot[1]);
+                      lastClickAt = SystemClock.uptimeMillis();
+                      staleSince = 0L;
+                      count++;
+                      updateCounter();
+                      setStatus(statusForApp());
+                      post(Math.max(delayMs, 130));
+                      return;
+                  }
+
+                  String signature = signature(root);
+                  long now = SystemClock.uptimeMillis();
+                  if (!signature.equals(lastSignature) || staleSince == 0L) {
+                      staleSince = now;
+                  }
+                  lastSignature = signature;
+
+                  long waited = now - staleSince;
+                  if (waited >= END_GRACE_MS) {
+                      finish("Done - end of list (" + count + ")");
+                      return;
+                  }
+
+                  skipped.clear();
+                  tappedYs.clear();
+
+                  if (waited > 2000L) {
+                      setStatus("Loading " + (waited / 1000) + "s");
+                  } else {
+                      setStatus(statusForApp());
+                  }
+
+                  if (!scrollList(root, sw, sh)) {
+                      swipeList(sw, sh);
+                  }
+                  post(waited > 2000L ? 1000 : delayMs + 240);
+              }
+
+              private void applyCorrection() {
+                  if (corrected) return;
+                  if (MODE_FOLLOW.equals(activeMode) && cntFollow == 0 && cntFollowing >= 3) {
+                      activeMode = MODE_UNFOLLOW;
+                      corrected = true;
+                      skipped.clear();
+                  } else if (MODE_UNFOLLOW.equals(activeMode) && cntFollowing == 0 && cntFollow >= 3) {
+                      activeMode = MODE_FOLLOW;
+                      corrected = true;
+                      skipped.clear();
+                  }
+              }
+
+              private void verify(AccessibilityNodeInfo root, int sw, int sh) {
+                  Rect target = lastTapRect;
+                  if (target == null) {
+                      verifying = false;
+                      post(delayMs);
+                      return;
+                  }
+
+                  String current = textAt(root, target);
+                  if (current != null && hit(current, FOLLOWING_TEXTS)) {
+                      verifying = false;
+                      lastTapRect = null;
+                      followAttempts = 0;
+                      count++;
+                      staleSince = 0L;
+                      updateCounter();
+                      post(Math.max(delayMs, 70));
+                      return;
+                  }
+
+                  Rect popup = popupRect(root, sw, sh);
+                  if (popup != null) {
+                      tapScrim(popup, sw);
+                      verifying = false;
+                      lastTapRect = null;
+                      followAttempts = 0;
+                      count++;
+                      staleSince = 0L;
+                      updateCounter();
+                      post(Math.max(delayMs, 190));
+                      return;
+                  }
+
+                  if (followAttempts < 2) {
+                      followAttempts++;
+                      tap(target.centerX(), target.centerY());
+                      post(160);
+                      return;
+                  }
+
+                  verifying = false;
+                  followAttempts = 0;
+                  skipped.add(key(target));
+                  tappedYs.add(target.centerY());
+                  lastTapRect = null;
+                  post(delayMs);
+              }
+
+              private String textAt(AccessibilityNodeInfo root, Rect target) {
+                  ArrayList<AccessibilityNodeInfo> all = new ArrayList<>();
+                  collect(root, all, 0);
+                  int tol = dp(22);
+                  for (AccessibilityNodeInfo n : all) {
+                      Rect r = boundsOf(n);
+                      if (r == null) continue;
+                      if (Math.abs(r.centerX() - target.centerX()) > tol) continue;
+                      if (Math.abs(r.centerY() - target.centerY()) > tol) continue;
+                      CharSequence t = n.getText();
+                      if (t != null && !t.toString().trim().isEmpty()) return t.toString().trim();
+                      CharSequence d = n.getContentDescription();
+                      if (d != null && !d.toString().trim().isEmpty()) return d.toString().trim();
+                  }
+                  return null;
+              }
+
+              private boolean isTikTok(String pkg) {
+                  if (pkg.isEmpty()) return false;
+                  for (String p : TIKTOK_PACKAGES) {
+                      if (pkg.equals(p) || pkg.startsWith(p)) return true;
+                  }
+                  return false;
+              }
+
+              private boolean isLite(String pkg) {
+                  return pkg.endsWith(".go") || pkg.contains("lite");
+              }
+
+              private String pkgOf(AccessibilityNodeInfo root) {
+                  CharSequence cs = root.getPackageName();
+                  return cs == null ? "" : cs.toString();
+              }
+
+              private AccessibilityNodeInfo findTarget(AccessibilityNodeInfo root, String mode,
+                                                       int sw, int sh) {
+                  ArrayList<AccessibilityNodeInfo> all = new ArrayList<>();
+                  collect(root, all, 0);
+                  nodeCount = all.size();
+
+                  boolean wantFollow = MODE_FOLLOW.equals(mode);
+
+                  cntFollow = 0;
+                  cntFollowing = 0;
+
+                  ArrayList<AccessibilityNodeInfo> hits = new ArrayList<>();
+                  ArrayList<Integer> ys = new ArrayList<>();
+
+                  for (AccessibilityNodeInfo n : all) {
+                      Rect r = boundsOf(n);
+                      if (r == null) continue;
+
+                      boolean f = matches(n, FOLLOW_TEXTS);
+                      boolean g = matches(n, FOLLOWING_TEXTS);
+                      if (!f && !g) continue;
+
+                      if (r.height() < dp(8) || r.height() > sh / 5) continue;
+                      if (r.width() > sw * 0.72f) continue;
+                      if (r.centerX() < sw * 0.35f) continue;
+                      if (r.centerY() < sh * 0.11f || r.centerY() > sh * 0.98f) continue;
+
+                      if (f) cntFollow++;
+                      if (g) cntFollowing++;
+
+                      if (wantFollow ? !f : !g) continue;
+                      if (skipped.contains(key(r))) continue;
+
+                      hits.add(n);
+                      ys.add(r.centerY());
+                  }
+
+                  if (hits.isEmpty()) return null;
+
+                  ArrayList<Integer> order = new ArrayList<>();
+                  for (int i = 0; i < ys.size(); i++) order.add(i);
+                  order.sort((a, b) -> Integer.compare(ys.get(a), ys.get(b)));
+
+                  int gapLimit = Math.max(dp(80), sh / 10);
+
+                  ArrayList<Integer> bestGroup = new ArrayList<>();
+                  ArrayList<Integer> group = new ArrayList<>();
+                  int prevY = -1;
+
+                  for (int idx : order) {
+                      int y = ys.get(idx);
+                      if (prevY >= 0 && y - prevY > gapLimit) {
+                          if (group.size() > bestGroup.size()) bestGroup = new ArrayList<>(group);
+                          group.clear();
+                      }
+                      group.add(idx);
+                      prevY = y;
+                  }
+                  if (group.size() > bestGroup.size()) bestGroup = new ArrayList<>(group);
+
+                  return hits.get(bestGroup.get(0));
+              }
+
+              private AccessibilityNodeInfo findButtonFallback(AccessibilityNodeInfo root, int sw, int sh) {
+                  ArrayList<AccessibilityNodeInfo> all = new ArrayList<>();
+                  collect(root, all, 0);
+
+                  AccessibilityNodeInfo best = null;
+                  int bestY = Integer.MAX_VALUE;
+
+                  for (AccessibilityNodeInfo n : all) {
+                      if (!n.isClickable() || !n.isEnabled()) continue;
+                      if (matches(n, FOLLOWING_TEXTS)) continue;
+                      if (matches(n, FOLLOW_TEXTS)) continue;
+
+                      String cls = str(n.getClassName());
+                      if (cls.contains("Scroll")) continue;
+
+                      Rect r = boundsOf(n);
+                      if (r == null) continue;
+                      if (r.centerX() < sw * 0.72f) continue;
+                      if (r.height() < dp(18) || r.height() > dp(70)) continue;
+                      if (r.width() > sw * 0.50f) continue;
+                      if (r.centerY() < sh * 0.12f) continue;
+                      if (isTappedY(r.centerY())) continue;
+
+                      if (r.centerY() < bestY) {
+                          bestY = r.centerY();
+                          best = n;
+                      }
+                  }
+                  return best;
+              }
+
+              private int[] rowSlot(AccessibilityNodeInfo root, int sw, int sh) {
+                  ArrayList<AccessibilityNodeInfo> all = new ArrayList<>();
+                  collect(root, all, 0);
+
+                  int rowY = Integer.MAX_VALUE;
+                  int labelY = Integer.MAX_VALUE;
+
+                  for (AccessibilityNodeInfo n : all) {
+                      Rect r = boundsOf(n);
+                      if (r == null) continue;
+                      if (r.left > sw * 0.36f) continue;
+                      if (r.centerY() < sh * 0.12f || r.centerY() > sh * 0.95f) continue;
+                      if (isTappedY(r.centerY())) continue;
+
+                      if (n.isClickable() && r.height() >= dp(28) && r.height() <= sh * 0.14f) {
+                          if (r.centerY() < rowY) rowY = r.centerY();
+                          continue;
+                      }
+
+                      CharSequence t = n.getText();
+                      if (t == null) continue;
+
+                      String s = t.toString().trim();
+                      if (s.isEmpty() || s.length() > 34) continue;
+                      if (s.contains("\n")) continue;
+                      if (matches(n, FOLLOW_TEXTS) || matches(n, FOLLOWING_TEXTS)) continue;
+                      if (r.height() < dp(12) || r.height() > sh * 0.09f) continue;
+                      if (r.width() < sw * 0.10f) continue;
+
+                      if (r.centerY() < labelY) labelY = r.centerY();
+                  }
+
+                  if (rowY != Integer.MAX_VALUE) return new int[]{(int) (sw * 0.85f), rowY};
+                  if (labelY != Integer.MAX_VALUE) return new int[]{(int) (sw * 0.85f), labelY};
+
+                  AccessibilityNodeInfo list = listNode(root, sw, sh);
+                  if (list == null) return null;
+
+                  Rect lb = boundsOf(list);
+                  if (lb == null) return null;
+
+                  int step = Math.max(dp(56), (int) (sh * 0.072f));
+                  for (int y = lb.top + step / 2; y < lb.bottom - dp(14); y += step) {
+                      if (!isTappedY(y)) return new int[]{(int) (sw * 0.85f), y};
+                  }
+                  return null;
+              }
+
+              private boolean isTappedY(int y) {
+                  int tol = dp(18);
+                  for (int v : tappedYs) {
+                      if (Math.abs(v - y) <= tol) return true;
+                  }
+                  return false;
+              }
+
+              private AccessibilityNodeInfo findConfirm(AccessibilityNodeInfo root, int sw, int sh) {
+                  ArrayList<AccessibilityNodeInfo> all = new ArrayList<>();
+                  collect(root, all, 0);
+
+                  Rect popup = null;
+                  for (AccessibilityNodeInfo n : all) {
+                      if (!matches(n, CONFIRM_TEXTS)) continue;
+                      Rect r = boundsOf(n);
+                      if (r == null) continue;
+                      if (r.height() < dp(16) || r.height() > dp(140)) continue;
+                      if (r.width() > sw * 0.70f) continue;
+                      if (r.centerY() < sh * 0.18f || r.centerY() > sh * 0.94f) continue;
+                      if (popup == null || r.centerY() > popup.centerY()) popup = r;
+                  }
+                  if (popup == null) return null;
+
+                  for (AccessibilityNodeInfo n : all) {
+                      if (!matches(n, CONFIRM_TEXTS)) continue;
+                      Rect r = boundsOf(n);
+                      if (r == null) continue;
+                      if (!popup.contains(r.centerX(), r.centerY())) continue;
+                      return n;
+                  }
+                  return null;
+              }
+
+              private Rect popupRect(AccessibilityNodeInfo root, int sw, int sh) {
+                  ArrayList<AccessibilityNodeInfo> all = new ArrayList<>();
+                  collect(root, all, 0);
+
+                  Rect best = null;
+                  for (AccessibilityNodeInfo n : all) {
+                      if (!matches(n, CONFIRM_TEXTS)) continue;
+
+                      Rect r = boundsOf(n);
+                      if (r == null) continue;
+                      if (r.height() < dp(16) || r.height() > dp(140)) continue;
+                      if (r.width() > sw * 0.70f) continue;
+                      if (r.centerY() < sh * 0.18f || r.centerY() > sh * 0.94f) continue;
+
+                      if (best == null || r.centerY() > best.centerY()) best = r;
+                  }
+                  return best;
+              }
+
+              private boolean matches(AccessibilityNodeInfo node, Set<String> texts) {
+                  CharSequence text = node.getText();
+                  if (text != null && hit(text.toString(), texts)) return true;
+
+                  CharSequence desc = node.getContentDescription();
+                  if (desc != null && hit(desc.toString(), texts)) return true;
+
+                  return false;
+              }
+
+              private boolean hit(String raw, Set<String> texts) {
+                  String s = raw.trim().toLowerCase();
+                  if (s.isEmpty()) return false;
+
+                  String cleaned = s.replaceAll("[\\u2022\\u00b7\\u203a\\u2023\\u25b8\\u276f+\\uFF0B.,:;!()\\[\\]{}]", " ");
+                  for (String token : cleaned.split("\\s+")) {
+                      if (token.isEmpty()) continue;
+                      if (texts.contains(token)) return true;
+                  }
+                  return false;
+              }
+
+              private boolean clickLabel(AccessibilityNodeInfo label, int sw) {
+                  if (label == null) return false;
+                  if (label.isClickable() && label.isEnabled()) {
+                      if (label.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true;
+                  }
+
+                  AccessibilityNodeInfo parent = label.getParent();
+                  for (int i = 0; i < 4 && parent != null; i++) {
+                      Rect rect = boundsOf(parent);
+                      if (parent.isClickable() && parent.isEnabled()
+                              && rect != null && rect.width() < sw * 0.62f) {
+                          if (parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true;
+                      }
+                      parent = parent.getParent();
+                  }
+
+                  Rect target = boundsOf(label);
+                  if (target == null) return false;
+                  return tap(target.centerX(), target.centerY());
+              }
+
+              private boolean tap(int x, int y) {
+                  Path path = new Path();
+                  path.moveTo(x, y);
+                  GestureDescription.StrokeDescription stroke =
+                          new GestureDescription.StrokeDescription(path, 0, 45);
+                  GestureDescription gesture = new GestureDescription.Builder()
+                          .addStroke(stroke)
+                          .build();
+                  return dispatchGesture(gesture, null, null);
+              }
+
+              private void tapScrim(Rect popup, int sw) {
+                  int x = popup.left / 2;
+                  if (x < dp(18)) x = Math.min(dp(18), Math.max(1, popup.centerX() - dp(120)));
+                  if (x >= popup.left) x = Math.max(1, popup.left - dp(24));
+                  tap(Math.min(x, sw - 1), popup.centerY());
+              }
+
+              private boolean scrollList(AccessibilityNodeInfo root, int sw, int sh) {
+                  AccessibilityNodeInfo node = listNode(root, sw, sh);
+                  if (node == null) return false;
+                  return node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+              }
+
+              private void swipeList(int sw, int sh) {
+                  int x = (int) (sw * 0.5f);
+                  int from = (int) (sh * 0.80f);
+                  if (lastSeenRect != null) {
+                      from = Math.min((int) (sh * 0.86f), lastSeenRect.bottom + dp(30));
+                  }
+                  int to = Math.max((int) (sh * 0.22f), from - (int) (sh * 0.32f));
+
+                  Path path = new Path();
+                  path.moveTo(x, from);
+                  path.lineTo(x, to);
+
+                  GestureDescription.StrokeDescription stroke =
+                          new GestureDescription.StrokeDescription(path, 0, 260);
+                  GestureDescription gesture = new GestureDescription.Builder()
+                          .addStroke(stroke)
+                          .build();
+                  dispatchGesture(gesture, null, null);
+              }
+
+              private AccessibilityNodeInfo listNode(AccessibilityNodeInfo root, int sw, int sh) {
+                  if (root == null) return null;
+
+                  ArrayList<AccessibilityNodeInfo> all = new ArrayList<>();
+                  collect(root, all, 0);
+
+                  AccessibilityNodeInfo best = null;
+                  long bestScore = Long.MIN_VALUE;
+
+                  for (AccessibilityNodeInfo n : all) {
+                      if (!n.isScrollable()) continue;
+
+                      String className = str(n.getClassName());
+                      if (className.contains("Horizontal")) continue;
+                      if (className.contains("ViewPager")) continue;
+
+                      Rect r = boundsOf(n);
+                      if (r == null) continue;
+                      if (r.height() <= r.width()) continue;
+                      if (r.width() < sw * 0.55f) continue;
+                      if (r.height() < sh * 0.22f) continue;
+
+                      long score = (long) r.width() * r.height();
+                      if (r.top > sh * 0.10f) score += 10000000L;
+
+                      if (score > bestScore) {
+                          bestScore = score;
+                          best = n;
+                      }
+                  }
+                  return best;
+              }
+
+              private Rect boundsOf(AccessibilityNodeInfo node) {
+                  if (node == null) return null;
+                  Rect rect = new Rect();
+                  node.getBoundsInScreen(rect);
+                  if (rect.width() <= 0 || rect.height() <= 0) return null;
+                  return rect;
+              }
+
+              private String key(Rect r) {
+                  return r.centerX() + ":" + r.centerY();
+              }
+
+              private String str(CharSequence cs) {
+                  return cs == null ? "" : cs.toString();
+              }
+
+              private void collect(AccessibilityNodeInfo node, List<AccessibilityNodeInfo> out, int depth) {
+                  if (node == null || depth > 40) return;
+                  out.add(node);
+                  for (int i = 0; i < node.getChildCount(); i++) {
+                      collect(node.getChild(i), out, depth + 1);
+                  }
+              }
+
+              private String signature(AccessibilityNodeInfo root) {
+                  ArrayList<AccessibilityNodeInfo> all = new ArrayList<>();
+                  collect(root, all, 0);
+                  StringBuilder sb = new StringBuilder();
+                  int kept = 0;
+                  for (AccessibilityNodeInfo node : all) {
+                      CharSequence textCs = node.getText();
+                      if (textCs == null) continue;
+                      String text = textCs.toString().trim();
+                      if (text.isEmpty()) continue;
+                      sb.append(text).append('|');
+                      if (++kept > 140) break;
+                  }
+                  return sb.toString();
+              }
+
+              private void showOverlay() {
+                  if (overlayView != null) return;
+
+                  windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+                  if (windowManager == null) return;
+
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setGravity(Gravity.CENTER_HORIZONTAL);
+                  box.setPadding(dp(14), dp(10), dp(14), dp(10));
+
+                  GradientDrawable bg = new GradientDrawable();
+                  bg.setColor(0xF2141118);
+                  bg.setCornerRadius(dp(22));
+                  bg.setStroke(dp(1), 0x33FFFFFF);
+                  box.setBackground(bg);
+
+                  countLabel = new TextView(this);
+                  countLabel.setTextColor(Color.WHITE);
+                  countLabel.setTextSize(22);
+                  countLabel.setTypeface(null, Typeface.BOLD);
+                  countLabel.setGravity(Gravity.CENTER);
+                  countLabel.setText("0");
+                  box.addView(countLabel);
+
+                  statusLabel = new TextView(this);
+                  statusLabel.setTextColor(0xFFB9B4C7);
+                  statusLabel.setTextSize(10);
+                  statusLabel.setGravity(Gravity.CENTER);
+                  statusLabel.setText("Starting");
+                  box.addView(statusLabel);
+
+                  LinearLayout row = new LinearLayout(this);
+                  row.setOrientation(LinearLayout.HORIZONTAL);
+                  row.setPadding(0, dp(8), 0, 0);
+
+                  TextView pause = makePill("Pause");
+                  pause.setOnClickListener(v -> togglePause());
+                  row.addView(pause);
+
+                  TextView stopButton = makePill("Stop");
+                  stopButton.setOnClickListener(v -> stop());
+                  LinearLayout.LayoutParams stopParams = new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                  stopParams.leftMargin = dp(6);
+                  row.addView(stopButton, stopParams);
+
+                  box.addView(row);
+
+                  View.OnTouchListener drag = new View.OnTouchListener() {
+                      int startX, startY;
+                      float downX, downY;
+
+                      @Override
+                      public boolean onTouch(View v, MotionEvent event) {
+                          switch (event.getActionMasked()) {
+                              case MotionEvent.ACTION_DOWN:
+                                  startX = overlayParams.x;
+                                  startY = overlayParams.y;
+                                  downX = event.getRawX();
+                                  downY = event.getRawY();
+                                  return true;
+                              case MotionEvent.ACTION_MOVE:
+                                  overlayParams.x = startX + (int) (event.getRawX() - downX);
+                                  overlayParams.y = startY + (int) (event.getRawY() - downY);
+                                  if (overlayView != null) {
+                                      try {
+                                          windowManager.updateViewLayout(overlayView, overlayParams);
+                                      } catch (Throwable ignored) {
+                                      }
+                                  }
+                                  return true;
+                          }
+                          return false;
+                      }
+                  };
+                  countLabel.setOnTouchListener(drag);
+                  statusLabel.setOnTouchListener(drag);
+
+                  overlayParams = new WindowManager.LayoutParams(
+                          WindowManager.LayoutParams.WRAP_CONTENT,
+                          WindowManager.LayoutParams.WRAP_CONTENT,
+                          WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                                  | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                          PixelFormat.TRANSLUCENT);
+                  overlayParams.gravity = Gravity.TOP | Gravity.START;
+                  overlayParams.x = dp(10);
+                  overlayParams.y = dp(150);
+
+                  try {
+                      windowManager.addView(box, overlayParams);
+                      overlayView = box;
+                  } catch (Throwable ignored) {
+                  }
+              }
+
+              private TextView makePill(String label) {
+                  TextView tv = new TextView(this);
+                  tv.setText(label);
+                  tv.setTextSize(11);
+                  tv.setTextColor(Color.WHITE);
+                  tv.setTypeface(null, Typeface.BOLD);
+                  tv.setGravity(Gravity.CENTER);
+                  tv.setPadding(dp(10), dp(5), dp(10), dp(5));
+
+                  GradientDrawable bg = new GradientDrawable();
+                  bg.setColor(0xFF5B4BFF);
+                  bg.setCornerRadius(dp(12));
+                  tv.setBackground(bg);
+                  return tv;
+              }
+
+              private void hideOverlay() {
+                  if (overlayView == null || windowManager == null) {
+                      overlayView = null;
+                      return;
+                  }
+                  try {
+                      windowManager.removeView(overlayView);
+                  } catch (Throwable ignored) {
+                  }
+                  overlayView = null;
+                  countLabel = null;
+                  statusLabel = null;
+              }
+
+              private void updateCounter() {
+                  if (countLabel != null) countLabel.setText(String.valueOf(count));
+              }
+
+              private void setStatus(String text) {
+                  if (statusLabel != null) statusLabel.setText(text);
+              }
+
+              private int dp(int v) {
+                  return Math.round(v * getResources().getDisplayMetrics().density);
+              }
+          }
+          EOF_SERVICE
+
+          cat <<'EOF_STRINGS' | sed 's/^          //' > app/src/main/res/values/strings.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">FollowTT</string>
+              <string name="service_label">FollowTT automation</string>
+              <string name="accessibility_desc">Taps Follow and Unfollow buttons inside TikTok for you.</string>
+
+              <string name="status_setup">Setup needed</string>
+              <string name="setup_title">Setup needed</string>
+              <string name="setup_body">Turn on automation access so FollowTT can tap for you.</string>
+              <string name="setup_button">Get ready</string>
+
+              <string name="icon_follow">+</string>
+              <string name="icon_unfollow">-</string>
+              <string name="follow_title">Follow</string>
+              <string name="follow_body">Use on TikTok Lite</string>
+              <string name="unfollow_title">Unfollow</string>
+              <string name="unfollow_body">Use on TikTok</string>
+
+              <string name="speed_title">Speed</string>
+              <string name="speed_default">750 / min</string>
+              <string name="speed_slow">Slow</string>
+              <string name="speed_normal">Normal</string>
+              <string name="speed_fast">Fast</string>
+              <string name="speed_hint">Tap Follow for TikTok Lite, Unfollow for TikTok. The run uses the card you pick.</string>
+
+              <string name="stop_after_title">Stop after</string>
+              <string name="limit_default">5000</string>
+              <string name="minus">-</string>
+              <string name="plus">+</string>
+              <string name="actions_label">actions</string>
+
+              <string name="start_follow">Start following</string>
+              <string name="footer">Pick Follow or Unfollow above, open the matching list in TikTok, then press start.</string>
+          </resources>
+          EOF_STRINGS
+
+          cat <<'EOF_COLORS' | sed 's/^          //' > app/src/main/res/values/colors.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="brand">#5B4BFF</color>
+              <color name="bg">#F6F6F9</color>
+              <color name="card">#FFFFFF</color>
+              <color name="ink">#111118</color>
+              <color name="muted">#7A7A85</color>
+              <color name="stroke">#E6E6EE</color>
+              <color name="warn">#C2410C</color>
+              <color name="warn_bg">#FDF0E8</color>
+              <color name="ok">#0F7B4F</color>
+              <color name="ok_bg">#E7F6EE</color>
+          </resources>
+          EOF_COLORS
+
+          cat <<'EOF_THEMES' | sed 's/^          //' > app/src/main/res/values/themes.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="Theme.FollowTT" parent="Theme.Material3.Light.NoActionBar">
+                  <item name="colorPrimary">@color/brand</item>
+                  <item name="colorOnPrimary">#FFFFFF</item>
+                  <item name="android:statusBarColor">@color/bg</item>
+                  <item name="android:navigationBarColor">@color/bg</item>
+                  <item name="android:windowLightStatusBar">true</item>
+                  <item name="android:windowBackground">@color/bg</item>
+              </style>
+          </resources>
+          EOF_THEMES
+
+          cat <<'EOF_PW' | sed 's/^          //' > app/src/main/res/drawable/pill_warn.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="@color/warn_bg" />
+              <corners android:radius="20dp" />
+          </shape>
+          EOF_PW
+
+          cat <<'EOF_PO' | sed 's/^          //' > app/src/main/res/drawable/pill_ok.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="@color/ok_bg" />
+              <corners android:radius="20dp" />
+          </shape>
+          EOF_PO
+
+          cat <<'EOF_DOT' | sed 's/^          //' > app/src/main/res/drawable/dot_warn.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+              <solid android:color="@color/warn" />
+              <size android:width="10dp" android:height="10dp" />
+          </shape>
+          EOF_DOT
+
+          cat <<'EOF_CHIP' | sed 's/^          //' > app/src/main/res/drawable/icon_chip.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#EFECFF" />
+              <corners android:radius="14dp" />
+          </shape>
+          EOF_CHIP
+
+          cat <<'EOF_FG' | sed 's/^          //' > app/src/main/res/drawable/ic_launcher_foreground.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#FFFFFF"
+                  android:pathData="M54,26 L72,46 L60,46 L60,82 L48,82 L48,46 L36,46 Z" />
+          </vector>
+          EOF_FG
+
+          cat <<'EOF_ICON' | sed 's/^          //' > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/brand" />
+              <foreground android:drawable="@drawable/ic_launcher_foreground" />
+          </adaptive-icon>
+          EOF_ICON
+
+          cat <<'EOF_ACC' | sed 's/^          //' > app/src/main/res/xml/accessibility_config.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeViewScrolled"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagDefault|flagReportViewIds|flagIncludeNotImportantViews"
+              android:canPerformGestures="true"
+              android:canRetrieveWindowContent="true"
+              android:description="@string/accessibility_desc"
+              android:isAccessibilityTool="true"
+              android:notificationTimeout="50"
+              android:settingsActivity="com.followtt.app.MainActivity" />
+          EOF_ACC
+
+          cat <<'EOF_LAYOUT' | sed 's/^          //' > app/src/main/res/layout/activity_main.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+              xmlns:app="http://schemas.android.com/apk/res-auto"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:background="@color/bg"
+              android:fillViewport="true">
+
+              <LinearLayout
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:orientation="vertical"
+                  android:padding="18dp">
+
+                  <LinearLayout
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:gravity="center_vertical"
+                      android:orientation="horizontal"
+                      android:paddingTop="14dp"
+                      android:paddingBottom="16dp">
+
+                      <TextView
+                          android:layout_width="0dp"
+                          android:layout_height="wrap_content"
+                          android:layout_weight="1"
+                          android:text="@string/app_name"
+                          android:textColor="@color/ink"
+                          android:textSize="26sp"
+                          android:textStyle="bold" />
+
+                      <TextView
+                          android:id="@+id/statusPill"
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:background="@drawable/pill_warn"
+                          android:paddingStart="14dp"
+                          android:paddingTop="6dp"
+                          android:paddingEnd="14dp"
+                          android:paddingBottom="6dp"
+                          android:text="@string/status_setup"
+                          android:textColor="@color/warn"
+                          android:textSize="12sp"
+                          android:textStyle="bold" />
+                  </LinearLayout>
+
+                  <com.google.android.material.card.MaterialCardView
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      app:cardBackgroundColor="@color/card"
+                      app:cardCornerRadius="20dp"
+                      app:cardElevation="0dp"
+                      app:strokeColor="@color/stroke"
+                      app:strokeWidth="1dp">
+
+                      <LinearLayout
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content"
+                          android:orientation="vertical"
+                          android:padding="18dp">
+
+                          <LinearLayout
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:gravity="center_vertical"
+                              android:orientation="horizontal">
+
+                              <View
+                                  android:layout_width="10dp"
+                                  android:layout_height="10dp"
+                                  android:background="@drawable/dot_warn" />
+
+                              <TextView
+                                  android:layout_width="0dp"
+                                  android:layout_height="wrap_content"
+                                  android:layout_marginStart="8dp"
+                                  android:layout_weight="1"
+                                  android:text="@string/setup_title"
+                                  android:textColor="@color/ink"
+                                  android:textSize="19sp"
+                                  android:textStyle="bold" />
+                          </LinearLayout>
+
+                          <TextView
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="6dp"
+                              android:text="@string/setup_body"
+                              android:textColor="@color/muted"
+                              android:textSize="14sp" />
+
+                          <com.google.android.material.button.MaterialButton
+                              android:id="@+id/btnEnable"
+                              android:layout_width="match_parent"
+                              android:layout_height="52dp"
+                              android:layout_marginTop="14dp"
+                              android:backgroundTint="@color/brand"
+                              android:text="@string/setup_button"
+                              android:textAllCaps="false"
+                              android:textColor="#FFFFFF"
+                              android:textSize="15sp"
+                              app:cornerRadius="14dp" />
+                      </LinearLayout>
+                  </com.google.android.material.card.MaterialCardView>
+
+                  <LinearLayout
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginTop="14dp"
+                      android:orientation="horizontal">
+
+                      <com.google.android.material.card.MaterialCardView
+                          android:id="@+id/cardFollow"
+                          android:layout_width="0dp"
+                          android:layout_height="wrap_content"
+                          android:layout_weight="1"
+                          android:clickable="true"
+                          android:focusable="true"
+                          app:cardBackgroundColor="@color/card"
+                          app:cardCornerRadius="20dp"
+                          app:cardElevation="0dp"
+                          app:strokeColor="@color/stroke"
+                          app:strokeWidth="1dp">
+
+                          <LinearLayout
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:orientation="vertical"
+                              android:padding="16dp">
+
+                              <TextView
+                                  android:layout_width="44dp"
+                                  android:layout_height="44dp"
+                                  android:background="@drawable/icon_chip"
+                                  android:gravity="center"
+                                  android:text="@string/icon_follow"
+                                  android:textColor="@color/brand"
+                                  android:textSize="19sp"
+                                  android:textStyle="bold" />
+
+                              <TextView
+                                  android:layout_width="match_parent"
+                                  android:layout_height="wrap_content"
+                                  android:layout_marginTop="12dp"
+                                  android:text="@string/follow_title"
+                                  android:textColor="@color/ink"
+                                  android:textSize="17sp"
+                                  android:textStyle="bold" />
+
+                              <TextView
+                                  android:layout_width="match_parent"
+                                  android:layout_height="wrap_content"
+                                  android:layout_marginTop="2dp"
+                                  android:text="@string/follow_body"
+                                  android:textColor="@color/muted"
+                                  android:textSize="12sp" />
+                          </LinearLayout>
+                      </com.google.android.material.card.MaterialCardView>
+
+                      <com.google.android.material.card.MaterialCardView
+                          android:id="@+id/cardUnfollow"
+                          android:layout_width="0dp"
+                          android:layout_height="wrap_content"
+                          android:layout_marginStart="12dp"
+                          android:layout_weight="1"
+                          android:clickable="true"
+                          android:focusable="true"
+                          app:cardBackgroundColor="@color/card"
+                          app:cardCornerRadius="20dp"
+                          app:cardElevation="0dp"
+                          app:strokeColor="@color/stroke"
+                          app:strokeWidth="1dp">
+
+                          <LinearLayout
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:orientation="vertical"
+                              android:padding="16dp">
+
+                              <TextView
+                                  android:layout_width="44dp"
+                                  android:layout_height="44dp"
+                                  android:background="@drawable/icon_chip"
+                                  android:gravity="center"
+                                  android:text="@string/icon_unfollow"
+                                  android:textColor="@color/brand"
+                                  android:textSize="19sp"
+                                  android:textStyle="bold" />
+
+                              <TextView
+                                  android:layout_width="match_parent"
+                                  android:layout_height="wrap_content"
+                                  android:layout_marginTop="12dp"
+                                  android:text="@string/unfollow_title"
+                                  android:textColor="@color/ink"
+                                  android:textSize="17sp"
+                                  android:textStyle="bold" />
+
+                              <TextView
+                                  android:layout_width="match_parent"
+                                  android:layout_height="wrap_content"
+                                  android:layout_marginTop="2dp"
+                                  android:text="@string/unfollow_body"
+                                  android:textColor="@color/muted"
+                                  android:textSize="12sp" />
+                          </LinearLayout>
+                      </com.google.android.material.card.MaterialCardView>
+                  </LinearLayout>
+
+                  <com.google.android.material.card.MaterialCardView
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginTop="14dp"
+                      app:cardBackgroundColor="@color/card"
+                      app:cardCornerRadius="20dp"
+                      app:cardElevation="0dp"
+                      app:strokeColor="@color/stroke"
+                      app:strokeWidth="1dp">
+
+                      <LinearLayout
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content"
+                          android:orientation="vertical"
+                          android:padding="18dp">
+
+                          <LinearLayout
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:orientation="horizontal">
+
+                              <TextView
+                                  android:layout_width="0dp"
+                                  android:layout_height="wrap_content"
+                                  android:layout_weight="1"
+                                  android:text="@string/speed_title"
+                                  android:textColor="@color/ink"
+                                  android:textSize="18sp"
+                                  android:textStyle="bold" />
+
+                              <TextView
+                                  android:id="@+id/speedLabel"
+                                  android:layout_width="wrap_content"
+                                  android:layout_height="wrap_content"
+                                  android:text="@string/speed_default"
+                                  android:textColor="@color/ink"
+                                  android:textSize="16sp"
+                                  android:textStyle="bold" />
+                          </LinearLayout>
+
+                          <com.google.android.material.slider.Slider
+                              android:id="@+id/sliderSpeed"
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="6dp"
+                              android:stepSize="5"
+                              android:value="80"
+                              android:valueFrom="20"
+                              android:valueTo="800"
+                              app:labelBehavior="gone"
+                              app:thumbColor="@color/brand"
+                              app:trackColorActive="@color/brand"
+                              app:trackColorInactive="@color/stroke" />
+
+                          <com.google.android.material.button.MaterialButtonToggleGroup
+                              android:id="@+id/toggleSpeed"
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              app:selectionRequired="true"
+                              app:singleSelection="true">
+
+                              <com.google.android.material.button.MaterialButton
+                                  android:id="@+id/btnSlow"
+                                  style="@style/Widget.Material3.Button.OutlinedButton"
+                                  android:layout_width="0dp"
+                                  android:layout_height="46dp"
+                                  android:layout_weight="1"
+                                  android:text="@string/speed_slow"
+                                  android:textAllCaps="false" />
+
+                              <com.google.android.material.button.MaterialButton
+                                  android:id="@+id/btnNormal"
+                                  style="@style/Widget.Material3.Button.OutlinedButton"
+                                  android:layout_width="0dp"
+                                  android:layout_height="46dp"
+                                  android:layout_weight="1"
+                                  android:text="@string/speed_normal"
+                                  android:textAllCaps="false" />
+
+                              <com.google.android.material.button.MaterialButton
+                                  android:id="@+id/btnFast"
+                                  style="@style/Widget.Material3.Button.OutlinedButton"
+                                  android:layout_width="0dp"
+                                  android:layout_height="46dp"
+                                  android:layout_weight="1"
+                                  android:text="@string/speed_fast"
+                                  android:textAllCaps="false" />
+                          </com.google.android.material.button.MaterialButtonToggleGroup>
+
+                          <TextView
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="10dp"
+                              android:text="@string/speed_hint"
+                              android:textColor="@color/muted"
+                              android:textSize="13sp" />
+                      </LinearLayout>
+                  </com.google.android.material.card.MaterialCardView>
+
+                  <com.google.android.material.card.MaterialCardView
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginTop="14dp"
+                      app:cardBackgroundColor="@color/card"
+                      app:cardCornerRadius="20dp"
+                      app:cardElevation="0dp"
+                      app:strokeColor="@color/stroke"
+                      app:strokeWidth="1dp">
+
+                      <LinearLayout
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content"
+                          android:orientation="vertical"
+                          android:padding="18dp">
+
+                          <TextView
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:text="@string/stop_after_title"
+                              android:textColor="@color/ink"
+                              android:textSize="18sp"
+                              android:textStyle="bold" />
+
+                          <LinearLayout
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="10dp"
+                              android:gravity="center_vertical"
+                              android:orientation="horizontal">
+
+                              <com.google.android.material.button.MaterialButton
+                                  android:id="@+id/btnMinus"
+                                  style="@style/Widget.Material3.Button.OutlinedButton"
+                                  android:layout_width="56dp"
+                                  android:layout_height="56dp"
+                                  android:insetTop="0dp"
+                                  android:insetBottom="0dp"
+                                  android:text="@string/minus"
+                                  android:textSize="20sp"
+                                  app:cornerRadius="16dp" />
+
+                              <TextView
+                                  android:id="@+id/limitLabel"
+                                  android:layout_width="0dp"
+                                  android:layout_height="wrap_content"
+                                  android:layout_weight="1"
+                                  android:gravity="center"
+                                  android:text="@string/limit_default"
+                                  android:textColor="@color/ink"
+                                  android:textSize="34sp"
+                                  android:textStyle="bold" />
+
+                              <com.google.android.material.button.MaterialButton
+                                  android:id="@+id/btnPlus"
+                                  style="@style/Widget.Material3.Button.OutlinedButton"
+                                  android:layout_width="56dp"
+                                  android:layout_height="56dp"
+                                  android:insetTop="0dp"
+                                  android:insetBottom="0dp"
+                                  android:text="@string/plus"
+                                  android:textSize="20sp"
+                                  app:cornerRadius="16dp" />
+                          </LinearLayout>
+
+                          <TextView
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:gravity="center"
+                              android:text="@string/actions_label"
+                              android:textColor="@color/muted"
+                              android:textSize="13sp" />
+                      </LinearLayout>
+                  </com.google.android.material.card.MaterialCardView>
+
+                  <com.google.android.material.button.MaterialButton
+                      android:id="@+id/btnStart"
+                      android:layout_width="match_parent"
+                      android:layout_height="58dp"
+                      android:layout_marginTop="18dp"
+                      android:layout_marginBottom="26dp"
+                      android:backgroundTint="@color/brand"
+                      android:text="@string/start_follow"
+                      android:textAllCaps="false"
+                      android:textColor="#FFFFFF"
+                      android:textSize="16sp"
+                      android:textStyle="bold"
+                      app:cornerRadius="18dp" />
+
+                  <TextView
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginBottom="20dp"
+                      android:gravity="center"
+                      android:text="@string/footer"
+                      android:textColor="@color/muted"
+                      android:textSize="12sp" />
+              </LinearLayout>
+          </ScrollView>
+          EOF_LAYOUT
+
+          echo "Generated file tree:"
+          find . -type f -not -path './.git/*' | sort
+
+      - name: Build debug APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Collect APK
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/debug/app-debug.apk out/FollowTT.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: FollowTT-apk
+          path: out/FollowTT.apk
+          retention-days: 30
